@@ -1,0 +1,31 @@
+{
+  "name": "sunnysideup",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "SunnySideUp — OP1 8K v2 읽기 전용 WebHID 진단 및 스냅샷 비교 도구",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:prod",
+    "build:prod": "npm run build --prefix ../libyolk && svelte-check --tsconfig ./tsconfig.build.json && vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check:prod": "svelte-check --tsconfig ./tsconfig.build.json",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@lucide/svelte": "^1.27.0",
+    "libyolk": "file:../libyolk",
+    "neyuki": "github:sekkamoyou/neyuki#v0.3.1",
+    "svelte": "^5.61.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.1.1",
+    "@tsconfig/svelte": "^5.0.9",
+    "jsdom": "^31.3.0",
+    "svelte-check": "^4.8.1",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  }
+}
