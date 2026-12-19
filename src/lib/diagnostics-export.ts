@@ -63,7 +63,7 @@ export async function buildDiagnosticsBundle(
 ): Promise<DiagnosticsBundle> {
   const mirror = snapshot.mirror;
   if (!mirror) {
-    throw new Error('읽은 설정 스냅샷이 없어 진단 번들을 만들 수 없습니다.');
+    throw new Error('읽은 설정 스냅샷이 없어 진단 번들을 만들 수 없어요.');
   }
   const computeSha = options.computeSha256 ?? sha256Hex;
   // Clone once up front and use this exact clone for both the hex payload and
@@ -73,7 +73,7 @@ export async function buildDiagnosticsBundle(
   const canonicalHex = bytesToHex(frameBytes);
   const sha256 = await computeSha(frameBytes);
   if (!sha256) {
-    throw new Error('SHA-256 해시를 계산할 수 없어 진단 번들을 만들지 않았습니다.');
+    throw new Error('SHA-256 해시를 계산할 수 없어 진단 번들을 만들지 않았어요.');
   }
   const now = options.now ?? (() => new Date());
   return {

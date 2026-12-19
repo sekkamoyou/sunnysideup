@@ -1,3 +1,4 @@
+import 'pretendard-jp/dist/web/variable/pretendardvariable-jp-dynamic-subset.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { applyTheme, loadTheme } from './lib/theme.js';

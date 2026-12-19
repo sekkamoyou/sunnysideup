@@ -80,20 +80,20 @@
   aria-describedby="candidate-dialog-desc"
   onclose={handleClose}
 >
-  <div class="app-dialog-stack">
-    <h2 id="candidate-dialog-title" class="ny-section-title app-dialog-title">
+  <div class="ny-stack">
+    <h2 id="candidate-dialog-title" class="ny-section-title">
       스냅샷 {target}에 저장할 후보
     </h2>
-    <p id="candidate-dialog-desc" class="app-dialog-desc">
-      {fileName || '파일'}에서 설정 스냅샷 {candidates.length}개를 찾았습니다. 저장할 후보를 하나 골라 주세요.
+    <p id="candidate-dialog-desc" class="ny-ui-body ssu-muted">
+      {fileName || '파일'}에서 설정 스냅샷 {candidates.length}개를 찾았어요. 저장할 후보를 하나 골라 주세요.
     </p>
     {#if skipped.length > 0}
-      <p class="app-caption">FW/SET 등 제외된 버퍼 {skipped.length}개는 후보에서 빠졌습니다.</p>
+      <p class="ny-caption ssu-muted">FW/SET 등 제외된 버퍼 {skipped.length}개는 후보에서 빠졌어요.</p>
     {/if}
-    <fieldset class="app-candidate-list">
+    <fieldset class="ssu-fieldset">
       <legend class="ny-visually-hidden">스냅샷 후보</legend>
       {#each candidates as candidate (candidate.id)}
-        <label class="ny-choice app-candidate">
+        <label class="ny-choice ssu-candidate">
           <input
             class="ny-radio"
             type="radio"
@@ -102,20 +102,20 @@
             bind:group={selectedId}
           />
           <span>
-            <span class="app-candidate__title">{candidate.label}</span>
-            <span class="app-candidate__meta">
+            <span class="ssu-candidate-title">{candidate.label}</span>
+            <span class="ny-caption ssu-candidate-meta">
               {formatLabel(candidate.format)} · {candidate.rawLength.toLocaleString('ko-KR')}바이트 · 폴링
               {candidate.decoded.pollingHz.toLocaleString('ko-KR')} Hz · {candidate.decoded.cpiStageCount}단계 CPI
             </span>
             {#if candidate.notes.length > 0}
-              <span class="app-candidate__meta">{candidate.notes.join(' · ')}</span>
+              <span class="ny-caption ssu-candidate-meta">{candidate.notes.join(' · ')}</span>
             {/if}
           </span>
         </label>
       {/each}
     </fieldset>
   </div>
-  <div class="app-dialog-actions">
+  <div class="ny-actions ssu-dialog-actions">
     <button class="ny-button ny-button--secondary" type="button" onclick={cancel}>취소</button>
     <button class="ny-button" type="button" onclick={confirm} disabled={!selectedCandidate}>
       이 스냅샷 사용

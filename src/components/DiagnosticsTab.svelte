@@ -113,8 +113,23 @@
 
   function sourceLabel(source: string): string {
     if (source === 'webhid') return '실물 기기 (WebHID)';
-    if (source === 'mock') return '가상 기기 (실측 덤프)';
+    if (source === 'mock') return '가상 기기';
     return '알 수 없음';
+  }
+
+  function writeScopeLabel(scope: string | undefined): string {
+    switch (scope) {
+      case 'read-only':
+        return '읽기 전용';
+      case 'identity-only':
+        return '기본 쓰기 확인';
+      case 'config-write':
+        return '설정 쓰기';
+      case 'factory-reset':
+        return '전체 쓰기 (초기화 포함)';
+      default:
+        return '읽기 전용';
+    }
   }
 
   function hexUsage(value: number | undefined): string {
@@ -136,25 +151,25 @@
 </script>
 
 {#if !snapshot}
-  <div class="app-empty">
-    <h2 class="ny-section-title app-section-title">진단할 세션이 없습니다</h2>
-    <p>가상 기기로 보거나 실물 OP1 8K v2를 연결하면 세션 상태, 명령 큐, 이벤트 저널을 여기에서 확인할 수 있습니다.</p>
+  <div class="ny-empty">
+    <h2 class="ny-section-title">진단할 세션이 없어요</h2>
+    <p>가상 기기로 보거나 실물 OP1 8K v2를 연결하면 세션 상태, 명령 큐, 이벤트 저널을 여기에서 확인할 수 있어요.</p>
   </div>
 {:else}
-  <div class="app-grid">
+  <div class="ny-stack">
     {#if !snapshot.locks.supported && snapshot.source === 'webhid'}
       <div class="ny-alert ny-alert--warn">
         <CircleAlert class="ny-icon" aria-hidden="true" />
         <div>
-          <strong>이 환경은 Web Locks를 지원하지 않습니다</strong>
+          <strong>이 환경은 Web Locks를 지원하지 않아요</strong>
           <p>같은 기기를 다른 탭에서 동시에 읽지 않도록 한 탭에서만 사용해 주세요.</p>
         </div>
       </div>
     {/if}
 
-    <section class="app-card" aria-label="세션 상태">
-      <div class="app-section-head">
-        <h2 class="ny-section-title app-section-title">세션 상태</h2>
+    <section class="ny-panel ny-material--layer" aria-label="세션 상태">
+      <div class="ssu-section-head">
+        <h2 class="ny-section-title">세션 상태</h2>
         <div class="ny-actions">
           <button
             class="ny-button ny-button--secondary ny-button--sm"
@@ -176,8 +191,8 @@
           </button>
         </div>
       </div>
-      <div class="app-grid app-grid--two">
-        <dl class="app-kv">
+      <div class="ny-form-grid">
+        <dl class="ssu-kv">
           <dt>연결 단계</dt>
           <dd><span class="ny-badge">{phase}</span></dd>
           <dt>세션 상태</dt>
@@ -185,31 +200,41 @@
           <dt>출처</dt>
           <dd>{sourceLabel(snapshot.source)}</dd>
           <dt>세션 세대</dt>
-          <dd class="app-mono">{snapshot.generation}</dd>
+          <dd class="ssu-mono">{snapshot.generation}</dd>
           <dt>기기</dt>
           <dd>{snapshot.device?.displayName ?? '—'}</dd>
           <dt>모델 ID</dt>
-          <dd class="app-mono">{snapshot.device?.modelId ?? '—'}</dd>
+          <dd class="ssu-mono">{snapshot.device?.modelId ?? '—'}</dd>
           <dt>VID / PID</dt>
-          <dd class="app-mono">
+          <dd class="ssu-mono">
             {snapshot.device
               ? `${snapshot.device.vendorId.toString(16).toUpperCase().padStart(4, '0')} / ${snapshot.device.productId.toString(16).toUpperCase().padStart(4, '0')}`
               : '—'}
           </dd>
         </dl>
-        <dl class="app-kv">
+        <dl class="ssu-kv">
           <dt>펌웨어</dt>
           <dd>
             <span class="ny-badge">{snapshot.firmware?.display ?? '—'}</span>
             {#if snapshot.firmware}
-              <span class="app-mono">raw 0x{snapshot.firmware.firmwareRaw.toString(16).toUpperCase().padStart(4, '0')}</span>
+              <span class="ssu-mono">raw 0x{snapshot.firmware.firmwareRaw.toString(16).toUpperCase().padStart(4, '0')}</span>
             {/if}
           </dd>
           <dt>펌웨어 인식</dt>
           <dd>{snapshot.capabilities ? (snapshot.capabilities.firmwareKnown ? '알려진 FW (읽기 전용 기준)' : '미확인 FW · 읽기 전용 기준') : '—'}</dd>
-          <dt>쓰기 기능</dt>
+          <dt>쓰기 범위</dt>
           <dd>
-            <span class="ny-badge ny-badge--warn">비활성 (Phase 1 읽기 전용)</span>
+            <span class="ny-badge">{writeScopeLabel(snapshot.writeScope)}</span>
+          </dd>
+          <dt>보류 중인 쓰기</dt>
+          <dd>
+            {#if snapshot.commitUnknown}
+              <span class="ny-badge ny-badge--warn">결과 확인 필요</span>
+            {:else if snapshot.commitPending}
+              <span class="ny-badge">응답 기다리는 중</span>
+            {:else}
+              없음
+            {/if}
           </dd>
           <dt>명령 큐</dt>
           <dd>{snapshot.poisoned ? '격리됨 (재시도 차단)' : '정상'}</dd>
@@ -217,11 +242,11 @@
           <dd>
             {snapshot.locks.supported ? '지원' : '지원 안 함'}
             {#if snapshot.locks.key}
-              <span class="app-mono"> · {snapshot.locks.key}</span>
+              <span class="ssu-mono"> · {snapshot.locks.key}</span>
             {/if}
           </dd>
           <dt>이벤트 시퀀스</dt>
-          <dd class="app-mono">{snapshot.eventSeq}</dd>
+          <dd class="ssu-mono">{snapshot.eventSeq}</dd>
         </dl>
       </div>
       {#if snapshot.lastError}
@@ -236,9 +261,9 @@
     </section>
 
     {#if mirror}
-      <section class="app-card" aria-label="미러 메타데이터">
-        <div class="app-section-head">
-          <h2 class="ny-section-title app-section-title">미러 메타데이터</h2>
+      <section class="ny-panel ny-material--layer" aria-label="미러 메타데이터">
+        <div class="ssu-section-head">
+          <h2 class="ny-section-title">미러 메타데이터</h2>
           <div class="ny-actions">
             <button class="ny-button ny-button--secondary ny-button--sm" type="button" onclick={copyHex}>
               <ClipboardCopy class="ny-icon ny-icon--sm" aria-hidden="true" />
@@ -262,64 +287,64 @@
           </div>
         </div>
         {#if copyFailed}
-          <p class="ny-caption">클립보드에 복사하지 못했습니다. Hex 덤프를 직접 선택해 복사해 주세요.</p>
+          <p class="ny-caption ssu-muted">클립보드에 복사하지 못했어요. Hex 덤프를 직접 선택해 복사해 주세요.</p>
         {/if}
         {#if exportError}
           <div class="ny-alert ny-alert--danger">
             <CircleAlert class="ny-icon" aria-hidden="true" />
             <div>
-              <strong>진단 번들을 내보내지 못했습니다</strong>
+              <strong>진단 번들을 내보내지 못했어요</strong>
               <p>{exportError}</p>
             </div>
           </div>
         {/if}
-        <div class="app-grid app-grid--two">
-          <dl class="app-kv">
+        <div class="ny-form-grid">
+          <dl class="ssu-kv">
             <dt>수신 shape</dt>
-            <dd class="app-mono">{mirror.shape}</dd>
+            <dd class="ssu-mono">{mirror.shape}</dd>
             <dt>응답 ID</dt>
-            <dd class="app-mono">{byteHex(mirror.reportId)}</dd>
+            <dd class="ssu-mono">{byteHex(mirror.reportId)}</dd>
             <dt>원본 길이</dt>
-            <dd class="app-mono">{mirror.rawLength}바이트</dd>
+            <dd class="ssu-mono">{mirror.rawLength}바이트</dd>
             <dt>마지막 바이트</dt>
-            <dd class="app-mono">{mirror.trailingByte === null ? '없음' : byteHex(mirror.trailingByte)}</dd>
+            <dd class="ssu-mono">{mirror.trailingByte === null ? '없음' : byteHex(mirror.trailingByte)}</dd>
           </dl>
-          <dl class="app-kv">
+          <dl class="ssu-kv">
             <dt>A1 폴백</dt>
             <dd>{mirror.usedFallback ? '사용됨 (fresh A1 12 → GET A1)' : '사용 안 함'}</dd>
             <dt>미러 세대</dt>
-            <dd class="app-mono">{mirror.generation}</dd>
+            <dd class="ssu-mono">{mirror.generation}</dd>
             <dt>동기화 상태</dt>
             <dd>
               {#if mirror.stale}
                 <span class="ny-badge ny-badge--warn">갱신 필요</span>
                 {#if mirror.staleSinceEventSeq !== null}
-                  <span class="app-mono"> 이벤트 #{mirror.staleSinceEventSeq}</span>
+                  <span class="ssu-mono"> 이벤트 #{mirror.staleSinceEventSeq}</span>
                 {/if}
               {:else}
                 <span class="ny-badge">최신</span>
               {/if}
             </dd>
             <dt>SHA-256</dt>
-            <dd class="app-mono">{sha ?? '계산 중…'}</dd>
+            <dd class="ssu-mono">{sha ?? '계산 중…'}</dd>
           </dl>
         </div>
       </section>
 
-      <section class="app-card" aria-label="정규 프레임 Hex 덤프">
-        <div class="app-section-head">
-          <h2 class="ny-section-title app-section-title">정규 프레임 Hex 덤프</h2>
-          <span class="ny-caption app-muted">1,040바이트 · Report Offset 기준</span>
+      <section class="ny-panel ny-material--layer" aria-label="정규 프레임 Hex 덤프">
+        <div class="ssu-section-head">
+          <h2 class="ny-section-title">정규 프레임 Hex 덤프</h2>
+          <span class="ny-caption ssu-muted">1,040바이트 · Report Offset 기준</span>
         </div>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable read-only region) -->
-        <pre class="app-hexbox" tabindex="0" aria-label="정규 프레임 Hex 덤프">{hexLines.join('\n')}</pre>
+        <pre class="ssu-hexbox" tabindex="0" aria-label="정규 프레임 Hex 덤프">{hexLines.join('\n')}</pre>
       </section>
     {/if}
 
-    <section class="app-card" aria-label="실시간 상태">
-      <h2 class="ny-section-title app-section-title">실시간 상태</h2>
+    <section class="ny-panel ny-material--layer" aria-label="실시간 상태">
+      <h2 class="ny-section-title">실시간 상태</h2>
       {#if snapshot.liveState}
-        <dl class="app-kv">
+        <dl class="ssu-kv">
           <dt>활성 CPI 단계</dt>
           <dd>
             {snapshot.liveState.activeStageIndex === null
@@ -339,41 +364,41 @@
               : `${snapshot.liveState.cpiX} × ${snapshot.liveState.cpiY}`}
           </dd>
           <dt>갱신 횟수</dt>
-          <dd class="app-mono">{snapshot.liveState.revision}</dd>
+          <dd class="ssu-mono">{snapshot.liveState.revision}</dd>
           <dt>마지막 알려진 이벤트</dt>
-          <dd class="app-mono">
+          <dd class="ssu-mono">
             {snapshot.liveState.lastEventSeq === null ? '없음' : `#${snapshot.liveState.lastEventSeq}`}
           </dd>
         </dl>
       {:else}
-        <p class="app-caption">
-          아직 실시간 상태가 없습니다. 설정을 읽으면 활성 CPI 단계와 폴링레이트가 표시됩니다.
+        <p class="ny-caption ssu-muted">
+          아직 실시간 상태가 없어요. 설정을 읽으면 활성 CPI 단계와 폴링레이트가 표시돼요.
         </p>
       {/if}
     </section>
 
     {#if snapshot.transportInfo?.collections && snapshot.transportInfo.collections.length > 0}
-      <section class="app-card" aria-label="HID 컬렉션 설명자">
-        <div class="app-section-head">
-          <h2 class="ny-section-title app-section-title">HID 컬렉션 설명자</h2>
-          <span class="ny-caption app-muted">reportSize · reportCount · isConstant 보존</span>
+      <section class="ny-panel ny-material--layer" aria-label="HID 컬렉션 설명자">
+        <div class="ssu-section-head">
+          <h2 class="ny-section-title">HID 컬렉션 설명자</h2>
+          <span class="ny-caption ssu-muted">reportSize · reportCount · isConstant 보존</span>
         </div>
-        <div class="app-grid">
+        <div class="ny-stack">
           {#each snapshot.transportInfo.collections as collection, collectionIndex (collectionIndex)}
-            <div class="app-card--flat">
-              <div class="app-badge-row">
+            <div class="ssu-subpanel">
+              <div class="ssu-badge-row">
                 <span class="ny-badge">컬렉션 {collectionIndex + 1}</span>
-                <span class="ny-badge app-mono">
+                <span class="ny-badge ssu-mono">
                   UsagePage {hexUsage(collection.usagePage)} · Usage {hexUsage(collection.usage)}
                 </span>
               </div>
               {#each reportGroups(collection) as group (group.kind)}
                 {#if group.reports.length > 0}
                   <div>
-                    <strong class="ny-caption">{group.label}</strong>
-                    <ul class="app-dialog-list">
+                    <strong class="ny-caption ssu-muted">{group.label}</strong>
+                    <ul class="ssu-list">
                       {#each group.reports as report (report.reportId)}
-                        <li class="app-mono">
+                        <li class="ssu-mono">
                           0x{report.reportId.toString(16).toUpperCase().padStart(2, '0')}
                           {#if report.items && report.items.length > 0}
                             {#each report.items as item, itemIndex (itemIndex)}
@@ -391,7 +416,7 @@
                 {/if}
               {/each}
               {#if collection.children && collection.children.length > 0}
-                <p class="ny-caption app-muted">하위 컬렉션 {collection.children.length}개</p>
+                <p class="ny-caption ssu-muted">하위 컬렉션 {collection.children.length}개</p>
               {/if}
             </div>
           {/each}
@@ -399,27 +424,27 @@
       </section>
     {/if}
 
-    <section class="app-card" aria-label="실시간 이벤트 저널">
-      <div class="app-section-head">
-        <h2 class="ny-section-title app-section-title">실시간 이벤트 저널 (Input 0x03)</h2>
-        <span class="ny-caption app-muted">최근 {snapshot.telemetry.length}건</span>
+    <section class="ny-panel ny-material--layer" aria-label="실시간 이벤트 저널">
+      <div class="ssu-section-head">
+        <h2 class="ny-section-title">실시간 이벤트 저널 (Input 0x03)</h2>
+        <span class="ny-caption ssu-muted">최근 {snapshot.telemetry.length}건</span>
       </div>
       {#if snapshot.telemetry.length === 0}
         <div class="ny-empty">
           <FileJson class="ny-icon ny-icon--lg" aria-hidden="true" />
-          <strong>아직 실시간 이벤트가 없습니다</strong>
+          <strong>아직 실시간 이벤트가 없어요</strong>
           <p>
-            Windows Chromium에서는 0x03 입력 컬렉션이 노출되지 않을 수 있습니다. 그때는 ‘다시 읽기’로 최신 설정을
-            확인하면 됩니다.
+            Windows Chromium에서는 0x03 입력 컬렉션이 노출되지 않을 수 있어요. 그때는 ‘다시 읽기’로 최신 설정을
+            확인해 보세요.
           </p>
         </div>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable read-only region) -->
-        <div class="app-table-scroll" tabindex="0" role="region" aria-label="실시간 이벤트 목록">
-          <table class="app-table">
+        <div class="ny-table-scroll" tabindex="0" role="region" aria-label="실시간 이벤트 목록">
+          <table class="ny-table">
             <thead>
               <tr>
-                <th scope="col" class="app-num">#</th>
+                <th scope="col" class="ssu-num">#</th>
                 <th scope="col">시각</th>
                 <th scope="col">분류</th>
                 <th scope="col">packet</th>
@@ -429,8 +454,8 @@
             <tbody>
               {#each snapshot.telemetry as record (record.seq)}
                 <tr>
-                  <td class="app-num">{record.seq}</td>
-                  <td class="app-mono app-nowrap" title={formatDateTime(record.receivedAt)}>
+                  <td class="ssu-num">{record.seq}</td>
+                  <td class="ssu-mono ssu-nowrap" title={formatDateTime(record.receivedAt)}>
                     {formatTime(record.receivedAt)}
                   </td>
                   <td>
@@ -444,16 +469,16 @@
                       <span class="ny-badge ny-badge--warn">상태 변경</span>
                     {/if}
                   </td>
-                  <td class="app-mono">{bytesToHex(record.packet)}</td>
-                  <td class="app-mono">{bytesToHex(record.inputEvent)}</td>
+                  <td class="ssu-mono">{bytesToHex(record.packet)}</td>
+                  <td class="ssu-mono">{bytesToHex(record.inputEvent)}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
         </div>
-        <p class="ny-caption app-muted">
-          검증된 0x03 하위 이벤트(0x02 활성 단계, 0x06 폴링 divider)만 동기화 상태를 갱신합니다. 03 50·Consumer
-          Control 0x06·기타 리포트는 실시간 상태는 바꾸지 않고 원본 이벤트 로그로만 남깁니다.
+        <p class="ny-caption ssu-muted">
+          검증된 0x03 하위 이벤트(0x02 활성 단계, 0x06 폴링 divider)만 동기화 상태를 갱신해요. 03 50·Consumer
+          Control 0x06·기타 리포트는 실시간 상태는 바꾸지 않고 원본 이벤트 로그로만 남겨요.
         </p>
       {/if}
     </section>

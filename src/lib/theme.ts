@@ -1,17 +1,22 @@
-export type ThemeMode = 'system' | 'light' | 'dark';
+export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'sunnysideup:theme';
 
 function isThemeMode(value: unknown): value is ThemeMode {
-  return value === 'system' || value === 'light' || value === 'dark';
+  return value === 'light' || value === 'dark';
 }
 
 export function loadTheme(): ThemeMode {
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);
-    return isThemeMode(stored) ? stored : 'system';
+    if (isThemeMode(stored)) return stored;
   } catch {
-    return 'system';
+    // fall through to system preference
+  }
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
   }
 }
 
@@ -24,10 +29,5 @@ export function saveTheme(mode: ThemeMode): void {
 }
 
 export function applyTheme(mode: ThemeMode): void {
-  const root = document.documentElement;
-  if (mode === 'system') {
-    root.removeAttribute('data-theme');
-  } else {
-    root.setAttribute('data-theme', mode);
-  }
+  document.documentElement.setAttribute('data-theme', mode);
 }

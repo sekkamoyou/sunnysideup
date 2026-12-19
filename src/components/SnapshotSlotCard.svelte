@@ -15,7 +15,7 @@
   let { slot, record, mirrorAvailable, onFileSelected, onSaveCurrent, onClear }: Props = $props();
   let fileInput: HTMLInputElement | null = $state(null);
 
-  const slotClass = $derived(slot === 'A' ? 'app-drop-slot app-drop-slot--a' : 'app-drop-slot app-drop-slot--b');
+  const slotClass = 'ssu-subpanel ssu-drop-slot';
 
   function handleChange(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
@@ -41,14 +41,14 @@
 </script>
 
 <section class={slotClass} aria-label={`스냅샷 ${slot}`}>
-  <div class="app-drop-slot__head">
-    <h3 class="ny-feed-title app-section-title">스냅샷 {slot}</h3>
+  <div class="ssu-section-head">
+    <h3 class="ny-feed-title">스냅샷 {slot}</h3>
     {#if record}
       <span class="ny-badge">{record.bytes.length.toLocaleString('ko-KR')}바이트</span>
     {/if}
   </div>
 
-  <div class="app-drop-slot__actions">
+  <div class="ny-actions">
     <input
       class="ny-visually-hidden"
       type="file"
@@ -85,12 +85,12 @@
   </div>
 
   {#if record}
-    <div class="app-record-meta">
+    <div class="ny-stack ssu-stack-tight">
       <strong>{record.label}</strong>
-      <span class="ny-caption app-muted">
+      <span class="ny-caption ssu-muted">
         {formatLabel(record.format)} · {formatDateTime(record.savedAt)}
       </span>
-      <div class="app-badge-row">
+      <div class="ssu-badge-row">
         <span class="ny-badge">폴링 {record.decoded.pollingHz.toLocaleString('ko-KR')} Hz</span>
         <span class="ny-badge">
           LOD {record.decoded.lodMm === null ? '—' : `${record.decoded.lodMm.toFixed(1)} mm`}
@@ -101,12 +101,12 @@
         {/if}
       </div>
       {#if record.notes.length > 0}
-        <span class="ny-caption app-muted">{record.notes.join(' · ')}</span>
+        <span class="ny-caption ssu-muted">{record.notes.join(' · ')}</span>
       {/if}
     </div>
   {:else}
-    <p class="app-caption">
-      파일을 불러오거나 현재 세션 값을 저장해 비교 기준을 만들어 보세요. 파일은 최대 16 MiB까지 읽습니다.
+    <p class="ny-caption ssu-muted">
+      파일을 불러오거나 현재 세션 값을 저장해 비교 기준을 만들어 보세요. 파일은 최대 16 MiB까지 읽어요.
     </p>
   {/if}
 </section>

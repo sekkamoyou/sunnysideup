@@ -12,12 +12,21 @@
 import {
   MouseSession,
   toYolkError,
+  type ApplyConfigOptions,
+  type ApplyConfigResult,
+  type ConfigPatch,
+  type FactoryResetOptions,
+  type FactoryResetResult,
   type HidTransport,
   type MouseSessionOptions,
   type MouseSessionSnapshot,
+  type PendingCommitRecord,
+  type RawBackupV1,
+  type RestoreRawBackupOptions,
   type SessionSource,
   type YolkLockManager,
 } from 'libyolk';
+import { clearPendingCommit, persistPendingCommit } from './pending-commit.js';
 
 /**
  * A picked-but-not-yet-opened real device. `open()` is called only AFTER the
@@ -45,7 +54,12 @@ export interface SunnySessionTuning {
   readonly configDelayMs?: number;
   readonly busyRetryDelayMs?: number;
   readonly maxBusyRetries?: number;
+  readonly storeSettleDelayMs?: number;
+  readonly resetSettleDelayMs?: number;
 }
+
+const PENDING_STORAGE_WARNING =
+  '쓰기 상태를 브라우저 저장소에 기록하지 못했어요. 탭을 닫지 말고 마우스에서 다시 읽어 주세요.';
 
 export interface SunnyStoreError {
   readonly code: string;
@@ -135,7 +149,9 @@ export class SunnySessionStore {
       const options: MouseSessionOptions = {
         transport,
         source: 'mock',
+        writeScope: 'factory-reset',
         ...this.#tuning,
+        onPendingCommitChange: (record, source) => this.#handlePendingCommitChange(record, source),
       };
       session = new MouseSession(options);
       this.#attachSession(session, transport);
@@ -185,7 +201,7 @@ export class SunnySessionStore {
     if (!supported) {
       this.#setState({
         webHidSupported: false,
-        notice: '이 브라우저는 WebHID를 지원하지 않습니다. 실물 기기는 Chrome이나 Edge에서 연결할 수 있습니다.',
+        notice: '이 브라우저는 WebHID를 지원하지 않아요. 실물 기기는 Chrome이나 Edge에서 연결할 수 있어요.',
       });
       return null;
     }
@@ -222,8 +238,8 @@ export class SunnySessionStore {
         phase: this.#restoredPhase(previous.phase),
         error: null,
         notice: keptExisting
-          ? '기기 선택을 취소했습니다. 기존 연결은 그대로 유지됩니다.'
-          : '기기 선택을 취소했습니다.',
+          ? '기기 선택을 취소했어요. 기존 연결은 그대로 유지돼요.'
+          : '기기 선택을 취소했어요.',
       });
       return null;
     }
@@ -249,8 +265,11 @@ export class SunnySessionStore {
       const options: MouseSessionOptions = {
         transport,
         source: 'webhid',
+        // Phase 2 safety gate: real WebHID is ALWAYS read-only until Track A completes.
+        writeScope: 'read-only',
         ...(locks ? { locks } : {}),
         ...this.#tuning,
+        onPendingCommitChange: (record, source) => this.#handlePendingCommitChange(record, source),
       };
       session = new MouseSession(options);
       this.#attachSession(session, transport);
@@ -296,7 +315,7 @@ export class SunnySessionStore {
     const phase = this.#state.phase;
     if (phase === 'requesting' || phase === 'connecting') return;
     try {
-      await session.readConfig();
+      await session.refreshConfig();
       if (this.#session !== session) return;
       const snap = session.getSnapshot();
       this.#setState({
@@ -313,6 +332,68 @@ export class SunnySessionStore {
         phase: err.code === 'DISCONNECTED' ? 'disconnected' : 'error',
         error: { code: err.code, message: err.message },
       });
+    }
+  }
+
+  async applyConfig(patch: ConfigPatch, options: ApplyConfigOptions = {}): Promise<ApplyConfigResult> {
+    const session = this.#requireActiveSession();
+    const result = await session.applyConfig(patch, options);
+    this.#syncFromSession(session);
+    return result;
+  }
+
+  async factoryReset(options: FactoryResetOptions = {}): Promise<FactoryResetResult> {
+    const session = this.#requireActiveSession();
+    const result = await session.factoryReset(options);
+    this.#syncFromSession(session);
+    return result;
+  }
+
+  async restoreRawBackup(
+    backup: RawBackupV1 | string,
+    options: RestoreRawBackupOptions = {},
+  ): Promise<ApplyConfigResult> {
+    const session = this.#requireActiveSession();
+    const result = await session.restoreRawBackup(backup, options);
+    this.#syncFromSession(session);
+    return result;
+  }
+
+  #requireActiveSession(): MouseSession {
+    const session = this.#session;
+    if (!session) throw new Error('연결된 마우스가 없어요.');
+    return session;
+  }
+
+  #syncFromSession(session: MouseSession): void {
+    if (this.#session !== session) return;
+    const snapshot = session.getSnapshot();
+    this.#setState({ session: snapshot });
+  }
+
+  #handlePendingCommitChange(
+    record: PendingCommitRecord | null,
+    source: SessionSource,
+  ): void {
+    if (record) {
+      const result = persistPendingCommit({
+        operation: record.operation,
+        source: source === 'webhid' || source === 'mock' ? source : record.source,
+        generation: record.generation,
+        startedAt: record.startedAt,
+      });
+      if (!result.ok) {
+        this.#setState({ notice: PENDING_STORAGE_WARNING });
+      }
+      return;
+    }
+    if (source === 'webhid' || source === 'mock') {
+      clearPendingCommit(source);
+    } else {
+      clearPendingCommit();
+    }
+    if (this.#state.notice === PENDING_STORAGE_WARNING) {
+      this.#setState({ notice: null });
     }
   }
 
