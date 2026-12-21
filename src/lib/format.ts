@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Display formatting helpers and Korean labels mapped from libyolk's single
- * source of truth field map / decoded config types.
+ * Display formatting helpers and localized labels mapped from libyolk's
+ * single source of truth field map / decoded config types.
  */
 import {
   WIRED_8K_FIELD_MAP,
@@ -16,6 +16,7 @@ import {
   type DecodedButtonAction,
   type EditableButtonAction,
 } from 'libyolk';
+import { formatNumber, getLocale, localeTag, t, type MessageKey } from './i18n.js';
 
 export function bytesToHex(bytes: ArrayLike<number>, separator = ' ', uppercase = true): string {
   const parts: string[] = [];
@@ -37,7 +38,7 @@ export function offsetLabel(offset: number): string {
 
 export function formatTime(ms: number): string {
   try {
-    return new Intl.DateTimeFormat('ko-KR', {
+    return new Intl.DateTimeFormat(localeTag(), {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -50,7 +51,7 @@ export function formatTime(ms: number): string {
 
 export function formatDateTime(ms: number): string {
   try {
-    return new Intl.DateTimeFormat('ko-KR', {
+    return new Intl.DateTimeFormat(localeTag(), {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -64,38 +65,38 @@ export function formatDateTime(ms: number): string {
   }
 }
 
+/** Formats a backup timestamp as YYYY-MM-DD HH:mm in Korean, locale date in English. */
+export function formatBackupDate(ms: number): string {
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return t('common.none');
+  if (getLocale() === 'ko') {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
 export function yesNoKorean(value: boolean): string {
-  return value ? '켬' : '끔';
+  return value ? t('format.yesOn') : t('format.yesOff');
 }
 
 export function onOffKorean(value: boolean): string {
   return value ? 'ON' : 'OFF';
 }
 
-const FIELD_LABEL_KO: Record<WiredFieldId, string> = {
-  header: '프레임 헤더',
-  polling: '폴링레이트',
-  filters: '슬램클릭 · 모션 지터',
-  unknown23: '미확인 바이트 [23]',
-  liftoffLed: '리프트오프 LED',
-  lod: 'LOD (이탈 거리)',
-  angleSnapping: '앵글 스내핑',
-  smoothingDownshift: '스무딩 · CPI 다운시프트',
-  motionSync: '모션 싱크',
-  activeStage: '활성 CPI 단계',
-  stageCount: 'CPI 단계 수',
-  ledRecords: 'LED 레코드 (보존)',
-  cpiStages: 'CPI 단계 값',
-  buttons: '버튼 테이블 (8 × 7B)',
-  glassMode: '글래스 모드',
-  angleTuning: '앵글 튜닝',
-  forceMaxFps: '최대 센서 FPS 고정',
-  multiclickAck: '멀티클릭 확인 (보존)',
-  reservedTail: '예약 영역 (보존)',
-};
-
 export function fieldLabelKo(id: WiredFieldId): string {
-  return FIELD_LABEL_KO[id];
+  return t(`field.${id}` as MessageKey);
 }
 
 export function fieldOffsetRange(field: WiredFieldDescriptor): string {
@@ -104,140 +105,171 @@ export function fieldOffsetRange(field: WiredFieldDescriptor): string {
 }
 
 export function writePolicyLabelKo(field: WiredFieldDescriptor): string {
-  return field.writePolicy === 'preserve' ? '보존' : '제어';
+  return field.writePolicy === 'preserve' ? t('policy.preserve') : t('policy.control');
 }
 
 export function evidenceLabelKo(evidence: WiredFieldDescriptor['evidence']): string {
   switch (evidence) {
     case 'community':
-      return '커뮤니티';
+      return t('evidence.community');
     case 'observed':
-      return '실측 관찰';
+      return t('evidence.observed');
     case 'write-verified':
-      return '쓰기 검증';
+      return t('evidence.verified');
   }
 }
 
 export function smoothingLabelKo(mode: SmoothingMode): string {
   switch (mode) {
     case 'off':
-      return 'Ripple Control 끄기';
+      return t('smoothing.off');
     case 'on':
-      return 'Ripple Control 켜기';
+      return t('smoothing.on');
     case 'force-off':
-      return '강제 끄기';
+      return t('smoothing.force-off');
     case 'force-off-fallback':
-      return '강제 끄기 (기본 대체 · raw 3)';
+      return t('smoothing.fallback');
   }
 }
 
 export function downshiftLabelKo(mode: CpiDownshiftMode): string {
   switch (mode) {
     case 'default':
-      return '기본값';
+      return t('downshift.default');
     case 'medium-timer-only':
-      return '중간 타이머만';
+      return t('downshift.medium');
     case 'force-off':
-      return '강제 끄기';
+      return t('downshift.force-off');
     case 'light-timer-only':
-      return '짧은 타이머만';
+      return t('downshift.light');
   }
 }
 
 export function buttonActionLabelKo(action: ButtonActionName): string {
   switch (action) {
     case 'left-click':
-      return '왼쪽 클릭';
+      return t('buttonAction.leftClick');
     case 'right-click':
-      return '오른쪽 클릭';
+      return t('buttonAction.rightClick');
     case 'middle-click':
-      return '휠 클릭';
+      return t('buttonAction.middleClick');
     case 'forward':
-      return '앞으로';
+      return t('buttonAction.forward');
     case 'back':
-      return '뒤로';
+      return t('buttonAction.back');
     case 'cpi-cycle':
-      return 'CPI 순환 (숨김)';
+      return t('buttonAction.cpiCycle');
     case 'wheel-up':
-      return '휠 위';
+      return t('buttonAction.wheelUp');
     case 'wheel-down':
-      return '휠 아래';
+      return t('buttonAction.wheelDown');
     case 'unknown':
-      return '알 수 없음';
+      return t('buttonAction.unknown');
   }
 }
 
 export function buttonSlotNameKo(name: ButtonSlotName): string {
   switch (name) {
     case 'left':
-      return '왼쪽 버튼';
+      return t('buttonSlot.left');
     case 'right':
-      return '오른쪽 버튼';
+      return t('buttonSlot.right');
     case 'middle':
-      return '휠 버튼';
+      return t('buttonSlot.middle');
     case 'forward':
-      return '앞으로 버튼';
+      return t('buttonSlot.forward');
     case 'back':
-      return '뒤로 버튼';
+      return t('buttonSlot.back');
     case 'hidden-cpi-cycle':
-      return '숨김 CPI 순환';
+      return t('buttonSlot.hiddenCpi');
     case 'wheel-up':
-      return '휠 위';
+      return t('buttonSlot.wheelUp');
     case 'wheel-down':
-      return '휠 아래';
+      return t('buttonSlot.wheelDown');
   }
 }
 
 export function buttonControlLabelKo(control: ButtonControl): string {
   switch (control.kind) {
     case 'spdt':
-      return control.mode === 'gx-speed' ? 'GX Speed' : 'GX Safe';
+      return t('buttonControl.spdt', { mode: control.mode === 'gx-speed' ? 'GX Speed' : 'GX Safe' });
     case 'multiclick':
-      return `멀티클릭 ${control.value}`;
+      return t('buttonControl.multiclick', { value: control.value });
     case 'preserved':
-      return `보존 값 ${byteHex(control.raw)}`;
+      return t('buttonControl.preserved', { raw: byteHex(control.raw) });
     case 'unknown':
-      return `알 수 없음 ${byteHex(control.raw)}`;
+      return t('buttonControl.unknown', { raw: byteHex(control.raw) });
   }
 }
 
 export function fieldCurrentValueKo(decoded: DecodedConfig, id: WiredFieldId): string {
   switch (id) {
     case 'header':
-      return `${byteHex(decoded.headerReportId)} · 상태 ${byteHex(decoded.headerStatus)}`;
+      return t('fieldValue.header', {
+        reportId: byteHex(decoded.headerReportId),
+        status: byteHex(decoded.headerStatus),
+      });
     case 'polling':
-      return `${decoded.pollingHz.toLocaleString('ko-KR')} Hz (divider ${decoded.pollingDivider})`;
+      return t('fieldValue.polling', {
+        hz: formatNumber(decoded.pollingHz),
+        divider: decoded.pollingDivider,
+      });
     case 'filters':
-      return `슬램클릭 ${onOffKorean(decoded.slamclick)} · 모션 지터 ${onOffKorean(decoded.motionJitter)}`;
+      return t('fieldValue.filters', {
+        slamclick: onOffKorean(decoded.slamclick),
+        jitter: onOffKorean(decoded.motionJitter),
+      });
     case 'unknown23':
       return byteHex(decoded.unknown23);
     case 'liftoffLed':
       return decoded.liftOffLed.ledKeptOnDuringLift
-        ? `들었을 때 켜짐 유지 (${byteHex(decoded.liftOffLedRaw)}, 반전 비트)`
-        : `들었을 때 끔 (${byteHex(decoded.liftOffLedRaw)}, 반전 비트)`;
-    case 'lod':
-      return `${decoded.lodMm === null ? '알 수 없음' : `${decoded.lodMm.toFixed(1)} mm`} · 인덱스 ${decoded.lodIndex}${decoded.glassMode ? ' · 글래스 모드' : ''}`;
+        ? t('fieldValue.liftoffKept', { raw: byteHex(decoded.liftOffLedRaw) })
+        : t('fieldValue.liftoffOff', { raw: byteHex(decoded.liftOffLedRaw) });
+    case 'lod': {
+      const lod =
+        decoded.lodMm === null
+          ? t('fieldValue.lodUnknown')
+          : `${decoded.lodMm.toFixed(1)} mm`;
+      const glass = decoded.glassMode ? t('fieldValue.glassSuffix') : '';
+      return t('fieldValue.lod', { lod, index: decoded.lodIndex, glass });
+    }
     case 'angleSnapping':
       return onOffKorean(decoded.angleSnapping);
     case 'smoothingDownshift':
-      return `스무딩 ${smoothingLabelKo(decoded.smoothing)} · 다운시프트 ${downshiftLabelKo(decoded.cpiDownshift)} (${byteHex(decoded.byte27Raw)})`;
+      return t('fieldValue.smoothingDownshift', {
+        smoothing: smoothingLabelKo(decoded.smoothing),
+        downshift: downshiftLabelKo(decoded.cpiDownshift),
+        raw: byteHex(decoded.byte27Raw),
+      });
     case 'motionSync':
       return onOffKorean(decoded.motionSync);
     case 'activeStage':
-      return `${decoded.activeStageIndex + 1}단계 (인덱스 ${decoded.activeStageIndex})`;
+      return t('fieldValue.activeStage', {
+        n: decoded.activeStageIndex + 1,
+        index: decoded.activeStageIndex,
+      });
     case 'stageCount':
-      return `${decoded.cpiStageCount}단계`;
+      return t('fieldValue.stageCount', { count: decoded.cpiStageCount });
     case 'ledRecords':
-      return `${decoded.ledRecordsRaw.length}바이트 보존`;
+      return t('fieldValue.ledRecords', { count: decoded.ledRecordsRaw.length });
     case 'cpiStages':
       return decoded.cpiStages
-        .map(
-          (stage) =>
-            `${stage.index + 1}단계 ${stage.x}×${stage.y}${stage.xySplit ? ' (X/Y 분리)' : ''}${stage.active ? ' · 활성' : ''}`,
+        .map((stage) =>
+          t('fieldValue.cpiStageItem', {
+            n: stage.index + 1,
+            x: stage.x,
+            y: stage.y,
+            split: stage.xySplit ? t('fieldValue.cpiSplit') : '',
+            active: stage.active ? t('fieldValue.cpiActive') : '',
+          }),
         )
         .join(' / ');
-    case 'buttons':
-      return `물리 5버튼 · 보존 슬롯 3개 · 왼쪽 클릭 ${decoded.warnings.leftClickPresent ? '확인' : '없음'}`;
+    case 'buttons': {
+      const leftClick = decoded.warnings.leftClickPresent
+        ? t('fieldValue.present')
+        : t('fieldValue.missing');
+      return t('fieldValue.buttons', { leftClick });
+    }
     case 'glassMode':
       return onOffKorean(decoded.glassMode);
     case 'angleTuning':
@@ -245,55 +277,18 @@ export function fieldCurrentValueKo(decoded: DecodedConfig, id: WiredFieldId): s
     case 'forceMaxFps':
       return onOffKorean(decoded.forceMaxSensorFps);
     case 'multiclickAck':
-      return `${byteHex(decoded.multiclickAck)} (보존)`;
+      return t('fieldValue.multiclickAck', { raw: byteHex(decoded.multiclickAck) });
     case 'reservedTail':
       return decoded.warnings.unknownReservedNonZeroOffsets.length === 0
-        ? '비어 있음'
-        : `0이 아닌 바이트 ${decoded.warnings.unknownReservedNonZeroOffsets.length}개`;
+        ? t('fieldValue.reservedEmpty')
+        : t('fieldValue.reservedNonZero', {
+            count: decoded.warnings.unknownReservedNonZeroOffsets.length,
+          });
   }
 }
 
 export function fieldNoteKo(field: WiredFieldDescriptor): string {
-  switch (field.id) {
-    case 'header':
-      return '읽기 헤더는 쓰기 프레임에 그대로 복사하지 않아요.';
-    case 'polling':
-      return '8000 / divider로 계산해요. 실측값 0x01은 8,000 Hz예요.';
-    case 'filters':
-      return 'bit0 슬램클릭, bit4 모션 지터. 나머지 비트는 보존해요.';
-    case 'unknown23':
-      return '의미가 확인되지 않은 바이트라 원본 그대로 보존해요.';
-    case 'liftoffLed':
-      return '비트 의미가 반전되어 있어 raw 0x01이 들었을 때 켜짐 유지예요.';
-    case 'lod':
-      return '0.7–1.7 mm(0.1 mm 단위). 글래스 모드에서는 인덱스 0/1이 1.0/2.0 mm로 바뀝니다.';
-    case 'angleSnapping':
-      return '0이면 끔, 0이 아니면 켬.';
-    case 'smoothingDownshift':
-      return 'bits 1:0 스무딩, bits 3:2 CPI 다운시프트, bits 7:4 예약. 0x0A = 스무딩 강제 끄기 + 다운시프트 강제 끄기.';
-    case 'motionSync':
-      return '0이면 끔, 0이 아니면 켬.';
-    case 'activeStage':
-      return '0부터 시작하는 활성 CPI 단계 인덱스예요.';
-    case 'stageCount':
-      return '활성화된 CPI 단계 수(1–4)예요.';
-    case 'ledRecords':
-      return '펌웨어가 관리하는 CPI 표시등 레코드예요. 값을 바꾸지 말고 보존해요.';
-    case 'cpiStages':
-      return '단계별 5바이트 {X/Y 분리, X u16le, Y u16le}. 실측 1단계는 1600×1600이에요.';
-    case 'buttons':
-      return '앞 6바이트는 동작, 마지막 1바이트는 제어예요. SPDT는 슬롯 0–1, 멀티클릭은 슬롯 0–4에만 의미가 있어요.';
-    case 'glassMode':
-      return 'LOD 인덱스 0/1의 의미를 바꾸는 글래스 모드예요.';
-    case 'angleTuning':
-      return '부호 있는 8비트 값(-127°–127°)이에요.';
-    case 'forceMaxFps':
-      return '최대 센서 FPS 고정 옵션이에요.';
-    case 'multiclickAck':
-      return '공식 도구의 멀티클릭 주의 확인 값이라 원본 그대로 보존해요.';
-    case 'reservedTail':
-      return '[131..1039] 예약 영역이에요. 실측 덤프에서는 모두 0이고 보존 대상이에요.';
-  }
+  return t(`fieldNote.${field.id}` as MessageKey);
 }
 
 export function allFieldDescriptors(): readonly WiredFieldDescriptor[] {
@@ -310,7 +305,6 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
     return null;
   }
 }
-
 
 export function formatFirmwareVersion(firmwareRaw: number): string {
   const major = (firmwareRaw >> 8) & 0xff;
@@ -373,7 +367,10 @@ const KEY_LABELS: Readonly<Record<number, string>> = (() => {
 
 export function keyCodeLabelKo(keyCode: number): string {
   if (keyCode >= 0x3a && keyCode <= 0x45) return `F${keyCode - 0x39}`;
-  return KEY_LABELS[keyCode] ?? `키 0x${keyCode.toString(16).toUpperCase().padStart(2, '0')}`;
+  return (
+    KEY_LABELS[keyCode] ??
+    t('keyCode.unknown', { hex: `0x${keyCode.toString(16).toUpperCase().padStart(2, '0')}` })
+  );
 }
 
 export function modifiersLabelKo(
@@ -391,23 +388,45 @@ export function modifiersLabelKo(
 export function buttonSlotShortLabelKo(slot: number): string {
   switch (slot) {
     case 0:
-      return '좌클릭';
+      return t('slotShort.left');
     case 1:
-      return '우클릭';
+      return t('slotShort.right');
     case 2:
-      return '휠 클릭';
+      return t('slotShort.middle');
     case 3:
-      return '앞으로';
+      return t('slotShort.forward');
     case 4:
-      return '뒤로';
+      return t('slotShort.back');
     case 5:
-      return '숨김 CPI 순환';
+      return t('slotShort.hiddenCpi');
     case 6:
-      return '휠 위로';
+      return t('slotShort.wheelUp');
     case 7:
-      return '휠 아래로';
+      return t('slotShort.wheelDown');
     default:
-      return `슬롯 ${slot}`;
+      return t('slotShort.fallback', { slot });
+  }
+}
+
+/** Physical callout labels used by the v5.8 button diagram. */
+export function buttonSlotCalloutLabelKo(slot: number): string {
+  switch (slot) {
+    case 0:
+      return t('callout.leftMain');
+    case 1:
+      return t('callout.rightMain');
+    case 2:
+      return t('callout.wheelPress');
+    case 3:
+      return t('callout.sideFront');
+    case 4:
+      return t('callout.sideBack');
+    case 6:
+      return t('callout.wheelUp');
+    case 7:
+      return t('callout.wheelDown');
+    default:
+      return buttonSlotShortLabelKo(slot);
   }
 }
 
@@ -416,99 +435,103 @@ export function decodedButtonActionLabelKo(action: DecodedButtonAction | Editabl
     case 'mouse':
       switch (action.button) {
         case 'left':
-          return '좌클릭';
+          return t('action.mouse.left');
         case 'right':
-          return '우클릭';
+          return t('action.mouse.right');
         case 'middle':
-          return '휠 클릭';
+          return t('action.mouse.middle');
         case 'forward':
-          return '앞으로';
+          return t('action.mouse.forward');
         case 'back':
-          return '뒤로';
+          return t('action.mouse.back');
       }
-      return '알 수 없음';
+      return t('common.unknown');
     case 'scroll':
-      return action.direction === 'up' ? '휠 위로' : '휠 아래로';
+      return action.direction === 'up' ? t('action.scroll.up') : t('action.scroll.down');
     case 'keyboard':
       return `${modifiersLabelKo(action.modifiers)}${keyCodeLabelKo(action.keyCode)}`;
     case 'cpi-loop':
-      return 'CPI 전환';
+      return t('action.cpi.loop');
     case 'fixed-cpi':
       return action.x === action.y
-        ? `고정 CPI ${action.x.toLocaleString('ko-KR')}`
-        : `고정 CPI ${action.x.toLocaleString('ko-KR')} × ${action.y.toLocaleString('ko-KR')}`;
+        ? t('action.cpi.fixed', { x: formatNumber(action.x) })
+        : t('action.cpi.fixedSplit', { x: formatNumber(action.x), y: formatNumber(action.y) });
     case 'media':
       switch (action.key) {
         case 'play-pause':
-          return '재생 · 일시정지';
+          return t('action.media.playPause');
         case 'next-track':
-          return '다음 곡';
+          return t('action.media.next');
         case 'prev-track':
-          return '이전 곡';
+          return t('action.media.prev');
         case 'mute':
-          return '음소거';
+          return t('action.media.mute');
         case 'volume-up':
-          return '볼륨 올리기';
+          return t('action.media.volumeUp');
         case 'volume-down':
-          return '볼륨 내리기';
+          return t('action.media.volumeDown');
       }
-      return '미디어 키';
+      return t('action.media.fallback');
     case 'system':
-      return action.action === 'browser-home' ? '브라우저 홈' : '파일 탐색기';
+      return action.action === 'browser-home' ? t('action.system.home') : t('action.system.explorer');
     case 'disabled':
-      return '사용 안 함';
+      return t('action.disabled');
     case 'raw':
-      return `알 수 없는 동작 · ${action.raw.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')}`;
+      return t('action.raw', {
+        bytes: action.raw.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' '),
+      });
   }
 }
 
 export function conflictFieldLabelKo(field: string): string {
-  if (field === '*') return '전체 설정';
+  if (field === '*') return t('conflict.labelAll');
   if (field.startsWith('buttonSlot')) {
     const match = /^buttonSlot(\d+)\.(action|control)$/.exec(field);
     if (match) {
-      const slot = Number(match[1]);
-      return `${buttonSlotShortLabelKo(slot)} ${match[2] === 'action' ? '매핑' : '제어'}`;
+      const slot = buttonSlotShortLabelKo(Number(match[1]));
+      return match[2] === 'action'
+        ? t('conflict.buttonAction', { slot })
+        : t('conflict.buttonControl', { slot });
     }
   }
   if (field.startsWith('cpiStage')) {
     const stageMatch = /^cpiStage:(\d+)$/.exec(field);
-    if (stageMatch) return `CPI ${Number(stageMatch[1]) + 1}단계`;
+    if (stageMatch) return t('conflict.cpiStage', { n: Number(stageMatch[1]) + 1 });
     const match = /^cpiStage(\d+)\.(xySplit|x|y)$/.exec(field);
     if (match) {
-      const label = match[2] === 'xySplit' ? 'X/Y 분리' : match[2] === 'x' ? 'X' : 'Y';
-      return `CPI ${Number(match[1]) + 1}단계 ${label}`;
+      const label = match[2] === 'xySplit' ? 'X/Y' : match[2] === 'x' ? 'X' : 'Y';
+      return t('conflict.cpiStageAxis', { n: Number(match[1]) + 1, label });
     }
   }
   switch (field) {
     case 'polling':
-      return '폴링레이트';
+      return t('conflict.polling');
     case 'lod':
-      return '리프트오프 거리';
+      return t('conflict.lod');
     case 'glassMode':
-      return '글래스 모드';
+      return t('conflict.glassMode');
     case 'slamclick':
-      return '슬램클릭 필터';
+      return t('conflict.slamclick');
     case 'motionJitter':
-      return '모션 지터 필터';
+      return t('conflict.motionJitter');
     case 'liftOffLed':
-      return '리프트오프 시 LED 끄기';
+      return t('conflict.liftOffLed');
     case 'angleSnapping':
-      return '앵글 스냅핑';
+      return t('conflict.angleSnapping');
     case 'smoothing':
-      return '스무딩';
+      return t('conflict.smoothing');
     case 'cpiDownshift':
-      return 'CPI 다운시프트';
+      return t('conflict.cpiDownshift');
     case 'motionSync':
-      return '모션 싱크';
+      return t('conflict.motionSync');
     case 'activeStage':
-      return '활성 CPI 단계';
+      return t('conflict.activeStage');
     case 'stageCount':
-      return 'CPI 단계 수';
+      return t('conflict.stageCount');
     case 'angleTuning':
-      return '센서 각도 보정';
+      return t('conflict.angleTuning');
     case 'forceMaxSensorFps':
-      return '최대 센서 FPS 유지';
+      return t('conflict.forceMaxSensorFps');
     default:
       return field;
   }
