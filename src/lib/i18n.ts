@@ -521,6 +521,7 @@ const entries = {
   'header.deviceMenuAria': ['기기 메뉴: OP1 8K v2', 'Device menu: OP1 8K v2'],
 
   'menu.firmware': ['펌웨어', 'Firmware'],
+  'menu.build': ['빌드', 'Build'],
   'menu.checking': ['확인 중', 'Checking'],
   'menu.refresh': ['마우스에서 다시 읽기', 'Read again from mouse'],
   'menu.diagnostics': ['진단 도구', 'Diagnostics'],

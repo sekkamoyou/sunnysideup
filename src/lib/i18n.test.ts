@@ -43,6 +43,7 @@ describe('catalog and locale-aware formatting', () => {
     expect(t('draft.cpiStageCount')).toBe('활성 CPI 슬롯');
     expect(t('field.stageCount')).toBe('활성 CPI 슬롯');
     expect(t('conflict.stageCount')).toBe('활성 CPI 슬롯');
+    expect(t('menu.build')).toBe('빌드');
 
     setLocale('en');
     expect(getLocale()).toBe('en');
@@ -57,6 +58,7 @@ describe('catalog and locale-aware formatting', () => {
     expect(t('draft.cpiStageCount')).toBe('Active CPI slots');
     expect(t('field.stageCount')).toBe('Active CPI slots');
     expect(t('conflict.stageCount')).toBe('Active CPI slots');
+    expect(t('menu.build')).toBe('Build');
     expect(t('common.bytes', { count: formatNumber(1040) })).toBe('1040 bytes');
   });
 

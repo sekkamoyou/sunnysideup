@@ -163,6 +163,10 @@
       <span>{t('menu.firmware')}</span>
       <strong>{firmwareLabel ?? t('menu.checking')}</strong>
     </div>
+    <div class="ssu-menu-info" role="none">
+      <span>{t('menu.build')}</span>
+      <strong>{import.meta.env.VITE_BUILD_COMMIT || '—'}</strong>
+    </div>
     <hr class="ny-divider" />
     <button
       class="ny-menu-item"

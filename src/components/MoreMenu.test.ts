@@ -7,9 +7,11 @@ import MoreMenu from './MoreMenu.svelte';
 
 beforeEach(() => {
   setLocale('ko');
+  vi.stubEnv('VITE_BUILD_COMMIT', 'b011c51');
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   setLocale(null);
   document.body.innerHTML = '';
 });
@@ -111,6 +113,42 @@ describe('Device menu keyboard and focus behavior', () => {
     expect(solidItem.querySelector('.ssu-menu-check')).toBeNull();
     expect(solidItem.children).toHaveLength(0);
     unmount(component);
+  });
+
+  it('shows the build commit under firmware as a non-interactive info row in Korean and English', async () => {
+    const korean = renderMenu();
+    const menu = document.getElementById('device-menu') as HTMLDivElement;
+    const infoRows = [...menu.querySelectorAll<HTMLDivElement>('.ssu-menu-info')];
+    expect(infoRows).toHaveLength(2);
+    expect(infoRows.map((row) => row.getAttribute('role'))).toEqual(['none', 'none']);
+    expect(infoRows[0]?.textContent).toContain('펌웨어');
+    expect(infoRows[0]?.textContent).toContain('V1.11');
+    expect(infoRows[1]?.querySelector('span')?.textContent).toBe('빌드');
+    expect(infoRows[1]?.querySelector('strong')?.textContent).toBe(
+      import.meta.env.VITE_BUILD_COMMIT,
+    );
+    expect(infoRows[1]?.querySelector('button, a, input, select, textarea, [tabindex]')).toBeNull();
+    expect(infoRows[1]?.getAttribute('tabindex')).toBeNull();
+    expect(menu.children[0]).toBe(infoRows[0]);
+    expect(menu.children[1]).toBe(infoRows[1]);
+    expect(menu.children[2]?.classList.contains('ny-divider')).toBe(true);
+    expect(menu.children[3]?.getAttribute('role')).toBe('menuitem');
+    unmount(korean.component);
+    document.body.innerHTML = '';
+
+    setLocale('en');
+    const english = renderMenu();
+    const enMenu = document.getElementById('device-menu') as HTMLDivElement;
+    const enRows = [...enMenu.querySelectorAll<HTMLDivElement>('.ssu-menu-info')];
+    expect(enRows[0]?.textContent).toContain('Firmware');
+    expect(enRows[1]?.querySelector('span')?.textContent).toBe('Build');
+    expect(enRows[1]?.querySelector('strong')?.textContent).toBe(
+      import.meta.env.VITE_BUILD_COMMIT,
+    );
+    expect(enMenu.children[0]).toBe(enRows[0]);
+    expect(enMenu.children[1]).toBe(enRows[1]);
+    expect(enMenu.children[2]?.classList.contains('ny-divider')).toBe(true);
+    unmount(english.component);
   });
 
   it('supports ArrowUp/Down wrapping, Home/End, first-letter search, and skips disabled rows', async () => {
