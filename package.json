@@ -4,7 +4,7 @@
   "license": "MPL-2.0",
   "version": "0.1.0",
   "type": "module",
-  "description": "SunnySideUp — OP1 8K v2 읽기 전용 WebHID 진단 및 스냅샷 비교 도구",
+  "description": "An unofficial open-source web driver for Endgame Gear mice.",
   "scripts": {
     "dev": "vite",
     "build": "npm run build:prod",
