@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out SunnySideUp
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: sunnysideup
+      - name: Check out libyolk
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: libyolk
+          repository: sekkamoyou/libyolk
+          ref: 20ca13710e7cc9c9153dda578016077ab2db0cab
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: libyolk
+      - run: npm run build
+        working-directory: libyolk
+      - run: npm ci --ignore-scripts
+        working-directory: sunnysideup
+      - run: npm run check
+        working-directory: sunnysideup
+      - run: npm test
+        working-directory: sunnysideup
+      - run: npm run build
+        working-directory: sunnysideup
