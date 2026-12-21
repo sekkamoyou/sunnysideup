@@ -8,7 +8,7 @@
 
 An unofficial open-source web driver for Endgame Gear mice.
 
-[Buttons](docs/images/en/buttons.png) · [Sensor](docs/images/en/sensor.png) · [Run locally](docs/development.md)
+[Open SunnySideUp](https://yolk.kanyuki.kr/) · [Buttons](docs/images/en/buttons.png) · [Sensor](docs/images/en/sensor.png) · [Run locally](docs/development.md)
 
 ![SunnySideUp showing CPI and polling rate settings for an OP1 8K v2](docs/images/en/dashboard.png)
 
@@ -51,7 +51,5 @@ Your browser stores presets and automatic device backups in site data. Before cl
 Open **Diagnostics** in the device menu to compare snapshots or export a diagnostics bundle. When reporting a problem, include your browser, operating system, firmware version and steps to reproduce it. Review diagnostic files and backups before sharing them publicly. They can contain button assignments and raw device data.
 
 ## License
-
-Copyright (c) 2026 Inho Kim
 
 [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) · [Third-party notices](public/THIRD-PARTY-LICENSES.txt)

@@ -8,7 +8,7 @@
 
 Endgame Gear 마우스용 비공식 오픈소스 웹 드라이버입니다.
 
-[버튼 화면](docs/images/ko/buttons.png) · [센서 화면](docs/images/ko/sensor.png) · [로컬에서 실행하기](docs/development.ko.md)
+[SunnySideUp 열기](https://yolk.kanyuki.kr/) · [버튼 화면](docs/images/ko/buttons.png) · [센서 화면](docs/images/ko/sensor.png) · [로컬에서 실행하기](docs/development.ko.md)
 
 ![OP1 8K v2의 CPI와 폴링레이트를 표시하는 SunnySideUp 데스크톱 화면](docs/images/ko/dashboard.png)
 
@@ -51,7 +51,5 @@ Glass Mode가 켜져 있으면 폴링레이트는 기기에서 읽은 값으로 
 상단 기기 메뉴의 **진단 도구**에서 스냅샷을 비교하거나 진단 번들을 내보낼 수 있습니다. 문제를 제보할 때는 브라우저, 운영체제, 펌웨어 버전과 재현 순서를 적어 주세요. 진단 파일과 백업에는 버튼 할당과 원본 기기 데이터가 포함될 수 있으니 공개하기 전에 내용을 확인하세요.
 
 ## 라이선스
-
-Copyright (c) 2026 Inho Kim
 
 [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) · [외부 구성 요소 라이선스](public/THIRD-PARTY-LICENSES.txt)
