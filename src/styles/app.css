@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 @layer neyuki, app;
 @import "neyuki/css/index.css" layer(neyuki);
 

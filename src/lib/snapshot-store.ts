@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Snapshot A/B store. Every saved and returned byte array is an independent
  * copy so mutating a source buffer, a parser result, or a returned record can

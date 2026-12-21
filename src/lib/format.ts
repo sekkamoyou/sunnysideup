@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Display formatting helpers and Korean labels mapped from libyolk's single
  * source of truth field map / decoded config types.

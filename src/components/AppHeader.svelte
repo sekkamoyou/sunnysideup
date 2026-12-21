@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { Mouse } from '@lucide/svelte';
   import type { ThemeMode } from '../lib/theme.js';

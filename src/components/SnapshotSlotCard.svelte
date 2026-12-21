@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { Download, FileUp, Trash } from '@lucide/svelte';
   import type { SnapshotRecord, SnapshotSlot } from '../lib/snapshot-store.js';

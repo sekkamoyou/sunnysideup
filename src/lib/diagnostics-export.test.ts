@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
 import { MouseSession, OP1_8K_V2_FW0111_FIXTURE, OP1_8K_V2_FW0111_SHA256 } from 'libyolk';
 import { createMockOp1Transport } from 'libyolk/mock';

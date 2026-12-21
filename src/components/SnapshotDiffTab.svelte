@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { CircleCheck, CircleExclamationPoint, GitCompareArrows } from '@lucide/svelte';
   import { diffCanonicalFrames, type MirrorSnapshot } from 'libyolk';

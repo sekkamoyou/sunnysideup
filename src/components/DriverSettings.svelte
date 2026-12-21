@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { ChevronDown } from '@lucide/svelte';
   import { normalizeCpi, resolveLodMm, type DecodedConfig } from 'libyolk';

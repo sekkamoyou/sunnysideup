@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { CircleExclamationPoint as CircleAlert, Info, Mouse, Usb } from '@lucide/svelte';
   import type { PendingCommitView } from '../lib/pending-commit.js';

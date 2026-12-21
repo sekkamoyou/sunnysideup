@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { Check, ChevronDown } from '@lucide/svelte';
   import { tick } from 'svelte';

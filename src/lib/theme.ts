@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'sunnysideup:theme';

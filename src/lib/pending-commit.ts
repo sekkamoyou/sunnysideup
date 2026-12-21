@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Synchronous pending-commit persistence across localStorage and
  * sessionStorage, separated per connection source so mock activity never

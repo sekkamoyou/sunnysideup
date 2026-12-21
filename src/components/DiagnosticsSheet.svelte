@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { X } from '@lucide/svelte';
   import type { DecodedConfig, MirrorSnapshot, MouseSessionSnapshot } from 'libyolk';

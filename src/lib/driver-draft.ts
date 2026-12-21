@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Pure draft model for the OP1 8K v2 driver workspace: builds a patch only for
  * changed logical fields and keeps raw/unknown actions untouched.

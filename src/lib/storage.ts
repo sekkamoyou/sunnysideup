@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

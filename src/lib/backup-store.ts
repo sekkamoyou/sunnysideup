@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Local storage lists for RawBackupV1 and MouseProfileV1 with strict parsing
  * and safe quota/quota-like error reporting.

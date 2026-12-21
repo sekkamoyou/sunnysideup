@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { Download, FileUp, Plus, Trash, X } from '@lucide/svelte';
   import type { MouseProfileV1, RawBackupV1 } from 'libyolk';

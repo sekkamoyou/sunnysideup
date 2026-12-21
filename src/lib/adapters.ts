@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Browser adapters for the app: WebHID device picking/opening and the
  * fixture-replay mock transport. Picking is separated from opening so a

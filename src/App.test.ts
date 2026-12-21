@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';

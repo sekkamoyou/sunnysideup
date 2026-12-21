@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OP1_8K_V2_FW0111_FIXTURE, YolkError, type HidTransport, type YolkLockManager } from 'libyolk';
 import { MockTransport, createMockOp1Transport, type MockTransportOptions } from 'libyolk/mock';

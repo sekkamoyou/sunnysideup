@@ -1,6 +1,7 @@
 {
   "name": "sunnysideup",
   "private": true,
+  "license": "MPL-2.0",
   "version": "0.1.0",
   "type": "module",
   "description": "SunnySideUp — OP1 8K v2 읽기 전용 WebHID 진단 및 스냅샷 비교 도구",
