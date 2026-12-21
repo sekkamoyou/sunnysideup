@@ -9,6 +9,7 @@
     type SnapshotCandidate,
   } from '../lib/snapshot-import.js';
   import { byteHex, fieldLabelKo, offsetLabel } from '../lib/format.js';
+  import { formatNumber, t } from '../lib/i18n.js';
   import CandidateDialog from './CandidateDialog.svelte';
   import SnapshotSlotCard from './SnapshotSlotCard.svelte';
 
@@ -90,7 +91,7 @@
           hex: (bValue & 0xff).toString(16).toUpperCase().padStart(2, '0'),
           changed: entry !== undefined,
           preserved: entry?.preserved ?? false,
-          aHex: entry ? (entry.a === null ? '없음' : byteHex(entry.a)) : '',
+          aHex: entry ? (entry.a === null ? t('common.none') : byteHex(entry.a)) : '',
         });
       }
       rows.push({ offsetText: offsetLabel(rowStart), cells });
@@ -111,12 +112,11 @@
         bytes: candidate.bytes,
         notes: [
           ...candidate.notes,
-          ...(skipped.length > 0 ? [`FW/SET 등 제외 ${skipped.length}개`] : []),
+          ...(skipped.length > 0 ? [t('snapshotDiff.excludedNote', { count: skipped.length })] : []),
         ],
       });
-      noticeMessage = `스냅샷 ${slot}에 불러왔어요: ${candidate.label}`;
-      skippedNote =
-        skipped.length > 0 ? `FW/SET 등 제외된 버퍼 ${skipped.length}개는 가져오지 않았어요.` : null;
+      noticeMessage = t('snapshotDiff.loaded', { slot, label: candidate.label });
+      skippedNote = skipped.length > 0 ? t('snapshotDiff.skippedNote', { count: skipped.length }) : null;
       errorMessage = null;
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
@@ -141,7 +141,9 @@
       if (error instanceof SnapshotImportError) {
         errorMessage = error.message;
       } else {
-        errorMessage = `파일을 읽지 못했어요: ${error instanceof Error ? error.message : String(error)}`;
+        errorMessage = t('snapshotDiff.fileReadFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
@@ -150,15 +152,15 @@
     if (!mirror) return;
     try {
       snapshotStore.setSnapshot(slot, {
-        label: `현재 세션 값 (${mirror.shape})`,
+        label: t('snapshotDiff.currentSession', { shape: mirror.shape }),
         format: 'session',
         bytes: mirror.canonicalFrame,
         notes: [
-          `세션 세대 ${mirror.generation}`,
-          ...(mirror.stale ? ['갱신 필요 상태에서 저장'] : []),
+          t('snapshotDiff.sessionGen', { gen: mirror.generation }),
+          ...(mirror.stale ? [t('snapshotDiff.staleSaved')] : []),
         ],
       });
-      noticeMessage = `현재 세션 값을 스냅샷 ${slot}에 저장했어요.`;
+      noticeMessage = t('snapshotDiff.savedCurrent', { slot });
       skippedNote = null;
       errorMessage = null;
     } catch (error) {
@@ -219,9 +221,9 @@
     <div class="ny-alert ny-alert--danger" role="alert">
       <CircleExclamationPoint class="ny-icon" aria-hidden="true" />
       <div>
-        <strong>스냅샷을 불러오지 못했어요</strong>
+        <strong>{t('snapshotDiff.importErrorTitle')}</strong>
         <p>{errorMessage}</p>
-        <p>파일 내용을 확인하거나 1,040/1,041바이트 OP1 8K v2 스냅샷을 다시 골라 주세요.</p>
+        <p>{t('snapshotDiff.importErrorBody')}</p>
       </div>
     </div>
   {/if}
@@ -241,18 +243,16 @@
   {#if !snapshots.A || !snapshots.B}
     <div class="ny-empty">
       <GitCompareArrows class="ny-icon ny-icon--lg" aria-hidden="true" />
-      <h2 class="ny-section-title">A와 B 스냅샷을 준비해 주세요</h2>
-      <p>
-        스냅샷 파일을 각각 불러오거나 현재 세션 값을 저장하면 바이트 단위 차이를 바로 확인할 수 있어요.
-      </p>
+      <h2 class="ny-section-title">{t('snapshotDiff.emptyTitle')}</h2>
+      <p>{t('snapshotDiff.emptyBody')}</p>
     </div>
   {:else if summary && diff}
     {#if summary.identical}
       <div class="ny-alert ny-alert--ok">
         <CircleCheck class="ny-icon" aria-hidden="true" />
         <div>
-          <strong>두 스냅샷이 바이트 단위로 같아요</strong>
-          <p>1,040바이트 전체가 일치해요. 헤더와 예약 영역까지 똑같아요.</p>
+          <strong>{t('snapshotDiff.identicalTitle')}</strong>
+          <p>{t('snapshotDiff.identicalBody')}</p>
         </div>
       </div>
     {:else}
@@ -260,8 +260,8 @@
         <div class="ny-alert ny-alert--warn">
           <CircleExclamationPoint class="ny-icon" aria-hidden="true" />
           <div>
-            <strong>스냅샷 길이가 다릅니다</strong>
-            <p>A는 {diff.aLength.toLocaleString('ko-KR')}바이트, B는 {diff.bLength.toLocaleString('ko-KR')}바이트예요.</p>
+            <strong>{t('snapshotDiff.lengthTitle')}</strong>
+            <p>{t('snapshotDiff.lengthBody', { a: formatNumber(diff.aLength), b: formatNumber(diff.bLength) })}</p>
           </div>
         </div>
       {/if}
@@ -269,35 +269,34 @@
         <CircleExclamationPoint class="ny-icon" aria-hidden="true" />
         <div>
           <strong>
-            바이트 {summary.changedBytes.toLocaleString('ko-KR')}개 · 필드 {summary.changedFields.toLocaleString('ko-KR')}개가
-            다릅니다
+            {t('snapshotDiff.diffSummary', {
+              bytes: formatNumber(summary.changedBytes),
+              fields: formatNumber(summary.changedFields),
+            })}
           </strong>
           {#if summary.preservedBytes > 0}
-            <p>
-              보존 영역에서 {summary.preservedBytes.toLocaleString('ko-KR')}바이트가 바뀌었어요. 쓰기 전에 원본
-              스냅샷과 다시 대조해 주세요.
-            </p>
+            <p>{t('snapshotDiff.preservedWarning', { bytes: formatNumber(summary.preservedBytes) })}</p>
           {:else}
-            <p>보존 영역 변경은 없어요. 아래 표에서 오프셋과 필드를 확인해 주세요.</p>
+            <p>{t('snapshotDiff.noPreservedChange')}</p>
           {/if}
         </div>
       </div>
 
-      <section class="ny-panel ny-material--layer" aria-label="변경된 바이트 목록">
+      <section class="ny-panel ny-material--layer" aria-label={t('snapshotDiff.changedListAria')}>
         <div class="ssu-section-head">
-          <h2 class="ny-section-title">변경된 바이트</h2>
-          <span class="ny-caption ssu-muted">정규 1,040바이트 · Report Offset 기준</span>
+          <h2 class="ny-section-title">{t('snapshotDiff.changedTitle')}</h2>
+          <span class="ny-caption ssu-muted">{t('snapshotDiff.reportOffsetCaption')}</span>
         </div>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable read-only region) -->
-        <div class="ny-table-scroll" tabindex="0" role="region" aria-label="변경된 바이트 표">
+        <div class="ny-table-scroll" tabindex="0" role="region" aria-label={t('snapshotDiff.changedTableAria')}>
           <table class="ny-table">
             <thead>
               <tr>
-                <th scope="col">오프셋</th>
-                <th scope="col">필드</th>
+                <th scope="col">{t('snapshotDiff.offset')}</th>
+                <th scope="col">{t('snapshotDiff.field')}</th>
                 <th scope="col">A</th>
                 <th scope="col">B</th>
-                <th scope="col">구분</th>
+                <th scope="col">{t('snapshotDiff.kind')}</th>
               </tr>
             </thead>
             <tbody>
@@ -305,18 +304,18 @@
                 <tr>
                   <td class="ssu-mono ssu-nowrap">[{entry.offset}] {offsetLabel(entry.offset)}</td>
                   <td>
-                    {entry.field ? fieldLabelKo(entry.field.id) : '알 수 없는 필드'}
+                    {entry.field ? fieldLabelKo(entry.field.id) : t('snapshotDiff.unknownField')}
                     {#if entry.field}
                       <span class="ssu-cell-note ssu-mono">{entry.field.encoding}</span>
                     {/if}
                   </td>
-                  <td class="ssu-num">{entry.a === null ? '없음' : byteHex(entry.a)}</td>
-                  <td class="ssu-num">{entry.b === null ? '없음' : byteHex(entry.b)}</td>
+                  <td class="ssu-num">{entry.a === null ? t('common.none') : byteHex(entry.a)}</td>
+                  <td class="ssu-num">{entry.b === null ? t('common.none') : byteHex(entry.b)}</td>
                   <td>
                     {#if entry.preserved}
-                      <span class="ny-badge ny-badge--warn">보존 영역</span>
+                      <span class="ny-badge ny-badge--warn">{t('snapshotDiff.preservedArea')}</span>
                     {:else}
-                      <span class="ny-badge">변경</span>
+                      <span class="ny-badge">{t('snapshotDiff.changed')}</span>
                     {/if}
                   </td>
                 </tr>
@@ -327,35 +326,35 @@
       </section>
 
       {#if changedHexRows.length > 0}
-        <section class="ny-panel ny-material--layer" aria-label="변경된 행 Hex 덤프">
+        <section class="ny-panel ny-material--layer" aria-label={t('snapshotDiff.changedRowsAria')}>
           <div class="ssu-section-head">
-            <h2 class="ny-section-title">변경된 행 Hex 덤프 (B 프레임)</h2>
+            <h2 class="ny-section-title">{t('snapshotDiff.changedRowsTitle')}</h2>
             <span class="ny-caption ssu-muted">
-              <span class="ssu-byte-changed ssu-mono">변경</span>
-              <span class="ssu-byte-preserved-changed ssu-mono">보존 영역 변경</span>
+              <span class="ssu-byte-changed ssu-mono">{t('snapshotDiff.changed')}</span>
+              <span class="ssu-byte-preserved-changed ssu-mono">{t('snapshotDiff.preservedChanged')}</span>
             </span>
           </div>
           <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable read-only region) -->
-          <div class="ssu-hex-lines" tabindex="0" role="region" aria-label="변경된 행 Hex 덤프">
+          <div class="ssu-hex-lines" tabindex="0" role="region" aria-label={t('snapshotDiff.changedRowsAria')}>
             {#each changedHexRows as row (row.offsetText)}
               <div class="ssu-hex-line"><span class="ssu-hex-row-label">{row.offsetText}  </span>{#each row.cells as cell, index (cell.offset)}{#if index > 0}{' '}{/if}{#if cell.changed}<span class={cell.preserved ? 'ssu-byte-preserved-changed' : 'ssu-byte-changed'} title={`[${cell.offset}] ${cell.aHex} → ${byteHex(Number.parseInt(cell.hex, 16))}`}>{cell.hex}</span>{:else}<span>{cell.hex}</span>{/if}{/each}</div>
             {/each}
           </div>
           <p class="ny-caption ssu-muted">
-            B 프레임의 변경된 행만 표시해요. 강조된 바이트에 포인터를 올리면 A 값과 B 값을 함께 볼 수 있어요.
+            {t('snapshotDiff.changedRowsHint')}
           </p>
         </section>
       {/if}
     {/if}
 
     {#if diff.identical}
-      <section class="ny-panel ny-material--layer" aria-label="전체 Hex 덤프">
+      <section class="ny-panel ny-material--layer" aria-label={t('snapshotDiff.fullDumpAria')}>
         <div class="ssu-section-head">
-          <h2 class="ny-section-title">전체 Hex 덤프 (A = B)</h2>
-          <span class="ny-caption ssu-muted">1,040바이트</span>
+          <h2 class="ny-section-title">{t('snapshotDiff.fullDumpTitle')}</h2>
+          <span class="ny-caption ssu-muted">{t('common.bytes', { count: formatNumber(1040) })}</span>
         </div>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable read-only region) -->
-        <pre class="ssu-hexbox" tabindex="0" aria-label="전체 Hex 덤프">{Array.from({ length: Math.ceil(snapshots.A.bytes.length / 16) }, (_, row) => {
+        <pre class="ssu-hexbox" tabindex="0" aria-label={t('snapshotDiff.fullDumpAria')}>{Array.from({ length: Math.ceil(snapshots.A.bytes.length / 16) }, (_, row) => {
             const start = row * 16;
             const chunk = Array.from(snapshots.A!.bytes.subarray(start, start + 16), (byte) =>
               byte.toString(16).toUpperCase().padStart(2, '0'),

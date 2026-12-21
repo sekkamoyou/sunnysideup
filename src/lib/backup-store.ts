@@ -10,6 +10,7 @@ import {
   type MouseProfileV1,
   type RawBackupV1,
 } from 'libyolk';
+import { t } from './i18n.js';
 import { getLocalStorage, type StorageLike } from './storage.js';
 
 export const RAW_BACKUPS_KEY = 'sunnysideup:raw-backups';
@@ -27,7 +28,7 @@ export interface ListWriteResult {
 
 export function describeStorageError(error: unknown): string {
   if (error instanceof Error && error.name === 'QuotaExceededError') {
-    return '브라우저 저장 공간이 가득 찼어요. 오래된 항목을 지운 뒤 다시 저장해 주세요.';
+    return t('backup.quota');
   }
   return error instanceof Error ? error.message : String(error);
 }
@@ -45,7 +46,7 @@ export function readRawBackupList(
   if (!text) return { items: [], error: null };
   try {
     const parsed: unknown = JSON.parse(text);
-    if (!Array.isArray(parsed)) return { items: [], error: '백업 목록 형식이 올바르지 않아요.' };
+    if (!Array.isArray(parsed)) return { items: [], error: t('backup.invalidBackupList') };
     const items: RawBackupV1[] = [];
     let skipped = 0;
     for (const entry of parsed) {
@@ -57,10 +58,10 @@ export function readRawBackupList(
     }
     return {
       items,
-      error: skipped > 0 ? `읽지 못한 백업 ${skipped}개는 목록에서 건너뛰었어요.` : null,
+      error: skipped > 0 ? t('backup.skippedBackups', { count: skipped }) : null,
     };
   } catch (error) {
-    return { items: [], error: `백업 목록을 읽지 못했어요: ${describeStorageError(error)}` };
+    return { items: [], error: t('backup.readBackupsFailed', { error: describeStorageError(error) }) };
   }
 }
 
@@ -68,7 +69,7 @@ export function writeRawBackupList(
   backups: readonly RawBackupV1[],
   storage: StorageLike | null = getLocalStorage(),
 ): ListWriteResult {
-  if (!storage) return { ok: false, error: '브라우저 저장소를 사용할 수 없어요.' };
+  if (!storage) return { ok: false, error: t('backup.unavailable') };
   try {
     storage.setItem(RAW_BACKUPS_KEY, JSON.stringify(backups));
     return { ok: true, error: null };
@@ -139,7 +140,7 @@ export function readProfileList(
   if (!text) return { items: [], error: null };
   try {
     const parsed: unknown = JSON.parse(text);
-    if (!Array.isArray(parsed)) return { items: [], error: '프로필 목록 형식이 올바르지 않아요.' };
+    if (!Array.isArray(parsed)) return { items: [], error: t('backup.invalidProfileList') };
     const items: MouseProfileV1[] = [];
     let skipped = 0;
     for (const entry of parsed) {
@@ -151,10 +152,10 @@ export function readProfileList(
     }
     return {
       items,
-      error: skipped > 0 ? `읽지 못한 프로필 ${skipped}개는 목록에서 건너뛰었어요.` : null,
+      error: skipped > 0 ? t('backup.skippedProfiles', { count: skipped }) : null,
     };
   } catch (error) {
-    return { items: [], error: `프로필 목록을 읽지 못했어요: ${describeStorageError(error)}` };
+    return { items: [], error: t('backup.readProfilesFailed', { error: describeStorageError(error) }) };
   }
 }
 
@@ -162,7 +163,7 @@ export function writeProfileList(
   profiles: readonly MouseProfileV1[],
   storage: StorageLike | null = getLocalStorage(),
 ): ListWriteResult {
-  if (!storage) return { ok: false, error: '브라우저 저장소를 사용할 수 없어요.' };
+  if (!storage) return { ok: false, error: t('backup.unavailable') };
   try {
     storage.setItem(PROFILES_KEY, JSON.stringify(profiles));
     return { ok: true, error: null };

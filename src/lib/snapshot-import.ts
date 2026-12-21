@@ -18,6 +18,7 @@ import {
   type DecodedConfig,
   type FrameShapeId,
 } from 'libyolk';
+import { t } from './i18n.js';
 
 export const MAX_SNAPSHOT_FILE_BYTES = 16 * 1024 * 1024;
 export const SNAPSHOT_CANONICAL_SIZE = 1040;
@@ -133,14 +134,14 @@ function assertDeviceIdsMatch(root: unknown): void {
         if (!usbIdMatches(raw, OP1_8K_V2_VENDOR_ID)) {
           throw new SnapshotImportError(
             'MODEL_MISMATCH',
-            `OP1 8K v2 스냅샷이 아닙니다 (${path}${key}: ${String(raw)}, 기대 VID 0x3367).`,
+            t('snapImport.vidMismatch', { path, key, raw: String(raw) }),
           );
         }
       } else if (normalized === 'productid' || normalized === 'pid') {
         if (!usbIdMatches(raw, OP1_8K_V2_PRODUCT_ID)) {
           throw new SnapshotImportError(
             'MODEL_MISMATCH',
-            `OP1 8K v2 스냅샷이 아닙니다 (${path}${key}: ${String(raw)}, 기대 PID 0x1978).`,
+            t('snapImport.pidMismatch', { path, key, raw: String(raw) }),
           );
         }
       }
@@ -185,7 +186,7 @@ function assertModelMatches(root: unknown): void {
     if (!OP1_8K_V2_PATTERN.test(model)) {
       throw new SnapshotImportError(
         'MODEL_MISMATCH',
-        `OP1 8K v2 스냅샷이 아닙니다 (모델: ${model}).`,
+        t('snapImport.modelMismatch', { model }),
       );
     }
   }
@@ -254,7 +255,7 @@ export function parseHexText(text: string): Uint8Array {
       let token = rawToken;
       if (/^0x/i.test(token)) token = token.slice(2);
       if (token.length === 0 || token.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(token)) {
-        throw invalidHex(`${lineNumber}번째 줄의 hex 값 "${rawToken}"을(를) 해석할 수 없어요.`);
+        throw invalidHex(t('snapImport.invalidHexLine', { line: lineNumber, token: rawToken }));
       }
       for (let i = 0; i < token.length; i += 2) {
         bytes.push(Number.parseInt(token.slice(i, i + 2), 16));
@@ -281,7 +282,7 @@ function buildCandidate(input: CandidateInput): SnapshotCandidate {
   if (input.rawBytes.length !== SNAPSHOT_CANONICAL_SIZE && input.rawBytes.length !== SNAPSHOT_NATIVE_SIZE) {
     throw new SnapshotImportError(
       'INVALID_LENGTH',
-      `"${input.label}" 버퍼가 ${input.rawBytes.length}바이트예요. 스냅샷은 1,040바이트 또는 1,041바이트여야 해요.`,
+      t('snapImport.bufferLength', { label: input.label, actual: input.rawBytes.length }),
     );
   }
   let normalized;
@@ -294,13 +295,13 @@ function buildCandidate(input: CandidateInput): SnapshotCandidate {
     const message = error instanceof Error ? error.message : String(error);
     throw new SnapshotImportError(
       'INVALID_FRAME',
-      `"${input.label}" 설정 프레임을 해석할 수 없어요: ${message}`,
+      t('snapImport.frameDecodeFailed', { label: input.label, message }),
     );
   }
   if (normalized.busy || normalized.status !== 0x01) {
     throw new SnapshotImportError(
       'INVALID_FRAME',
-      `"${input.label}" 프레임이 BUSY 상태이거나 정상 응답(0x01)이 아닙니다.`,
+      t('snapImport.frameBusy', { label: input.label }),
     );
   }
   let decoded: DecodedConfig;
@@ -310,7 +311,7 @@ function buildCandidate(input: CandidateInput): SnapshotCandidate {
     const message = error instanceof Error ? error.message : String(error);
     throw new SnapshotImportError(
       'INVALID_FRAME',
-      `"${input.label}"은(는) OP1 8K v2 설정 프레임 구조가 아닙니다: ${message}`,
+      t('snapImport.frameNotConfig', { label: input.label, message }),
     );
   }
   return {
@@ -330,7 +331,7 @@ function payloadValueToBytes(value: unknown, label: string): Uint8Array {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (trimmed.length === 0) {
-      throw invalidHex(`"${label}"의 바이트 값이 비어 있어요.`);
+      throw invalidHex(t('snapImport.bytesEmpty', { label }));
     }
     return parseHexText(trimmed);
   }
@@ -339,13 +340,13 @@ function payloadValueToBytes(value: unknown, label: string): Uint8Array {
     for (let i = 0; i < value.length; i += 1) {
       const item = value[i];
       if (typeof item !== 'number' || !Number.isInteger(item) || item < 0 || item > 255) {
-        throw invalidHex(`"${label}" 배열의 ${i}번째 값이 바이트(0..255)가 아닙니다.`);
+        throw invalidHex(t('snapImport.byteIndexInvalid', { label, index: i }));
       }
       out[i] = item;
     }
     return out;
   }
-  throw invalidHex(`"${label}"에서 16진수 문자열이나 바이트 배열을 찾지 못했어요.`);
+  throw invalidHex(t('snapImport.payloadNotFound', { label }));
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +464,7 @@ function selectNativeLeaves(root: JsonRecord): {
     const rawLabel = leaf.path.join(' > ') || '(root)';
     const human = humanizeLabel(rawLabel);
     if (isExcluded(human)) {
-      skipped.push(`제외: ${rawLabel} (FW/SET 버퍼)`);
+      skipped.push(t('snapImport.skippedExcluded', { label: rawLabel }));
       continue;
     }
     if (isConfigBuffer(human, leaf.path)) {
@@ -508,7 +509,7 @@ function parseNativePhase0Dump(root: JsonRecord): SnapshotParseResult {
   if (candidates.length === 0) {
     throw new SnapshotImportError(
       'NO_CANDIDATES',
-      'phase0 덤프에서 Config A1/A2/A1-read 버퍼를 찾지 못했어요. FW/SET 버퍼는 제외돼요.',
+      t('snapImport.noNativeCandidates'),
     );
   }
   return { format: 'native-phase0-json', candidates, skipped };
@@ -534,7 +535,7 @@ function hasSpikeLoadEvents(events: readonly unknown[]): boolean {
 function parseWebHidSpike(root: JsonRecord): SnapshotParseResult {
   const events = root['events'];
   if (!Array.isArray(events)) {
-    throw new SnapshotImportError('NO_CANDIDATES', 'WebHID 스파이크 파일에 events 배열이 없어요.');
+    throw new SnapshotImportError('NO_CANDIDATES', t('snapImport.spikeNoEvents'));
   }
   const skipped: string[] = [];
   const candidates: SnapshotCandidate[] = [];
@@ -549,20 +550,20 @@ function parseWebHidSpike(root: JsonRecord): SnapshotParseResult {
     const human = humanizeLabel(label);
 
     if (type === '원본' && /\b(fw|firmware|펌웨어)\b/.test(human)) {
-      skipped.push(`제외: ${label || `이벤트 #${index}`} (FW 응답)`);
+      skipped.push(t('snapImport.skippedFw', { label: label || t('snapImport.eventIndex', { n: index }) }));
       continue;
     }
     if (type !== '원본') continue;
     if (!/^load\b/.test(human)) continue;
     if (EXCLUDED_TOKEN.test(human)) {
-      skipped.push(`제외: ${label || `이벤트 #${index}`} (FW/SET 응답)`);
+      skipped.push(t('snapImport.skippedFwSet', { label: label || t('snapImport.eventIndex', { n: index }) }));
       continue;
     }
     const payload = findDirectPayload(event);
     if (payload === undefined) {
-      throw invalidHex(`"${label || `이벤트 #${index}`}" 이벤트에서 바이트 값을 찾지 못했어요.`);
+      throw invalidHex(t('snapImport.eventPayloadNotFound', { label: label || t('snapImport.eventIndex', { n: index }) }));
     }
-    const candidateLabel = label || `Load 이벤트 #${index + 1}`;
+    const candidateLabel = label || t('snapImport.loadEventIndex', { n: index + 1 });
     const bytes = payloadValueToBytes(payload, candidateLabel);
     candidates.push(
       buildCandidate({
@@ -570,7 +571,7 @@ function parseWebHidSpike(root: JsonRecord): SnapshotParseResult {
         format: 'webhid-spike-json',
         label: candidateLabel,
         rawBytes: bytes,
-        notes: [`스파이크 이벤트 #${index + 1}`],
+        notes: [t('snapImport.spikeEventNote', { n: index + 1 })],
       }),
     );
     candidateIndex += 1;
@@ -579,7 +580,7 @@ function parseWebHidSpike(root: JsonRecord): SnapshotParseResult {
   if (candidates.length === 0) {
     throw new SnapshotImportError(
       'NO_CANDIDATES',
-      'WebHID 스파이크 파일에서 원본 Load 설정 응답을 찾지 못했어요. FW 응답은 제외돼요.',
+      t('snapImport.spikeNoCandidates'),
     );
   }
   return { format: 'webhid-spike-json', candidates, skipped };
@@ -605,7 +606,7 @@ function parseLibyolkBundle(root: JsonRecord, options: ParseSnapshotOptions): Sn
   if (!isRecord(mirror)) {
     throw new SnapshotImportError(
       'NO_CANDIDATES',
-      'libyolk 진단 번들에 mirror 정보가 없어요.',
+      t('snapImport.bundleNoMirror'),
     );
   }
   let key: 'canonicalHex' | 'rawHex';
@@ -619,10 +620,10 @@ function parseLibyolkBundle(root: JsonRecord, options: ParseSnapshotOptions): Sn
   } else {
     throw new SnapshotImportError(
       'NO_CANDIDATES',
-      'libyolk 진단 번들에 mirror.canonicalHex 또는 mirror.rawHex가 없어요.',
+      t('snapImport.bundleNoHex'),
     );
   }
-  const label = `진단 번들 · ${key}`;
+  const label = t('snapImport.bundleLabel', { key });
   const bytes = payloadValueToBytes(hexValue, label);
   const library = typeof root['library'] === 'string' ? root['library'] : null;
   const notes: string[] = [];
@@ -647,23 +648,23 @@ function parseLibyolkBundle(root: JsonRecord, options: ParseSnapshotOptions): Sn
 function parseRawHexSnapshot(text: string, options: ParseSnapshotOptions): SnapshotParseResult {
   const bytes = parseHexText(text);
   if (bytes.length === 0) {
-    throw new SnapshotImportError('EMPTY_INPUT', '가져올 스냅샷 내용이 비어 있어요.');
+    throw new SnapshotImportError('EMPTY_INPUT', t('snapImport.emptyInput'));
   }
   if (bytes.length !== SNAPSHOT_CANONICAL_SIZE && bytes.length !== SNAPSHOT_NATIVE_SIZE) {
     throw new SnapshotImportError(
       'INVALID_LENGTH',
-      `Raw Hex 스냅샷은 1,040바이트 또는 1,041바이트여야 해요 (현재 ${bytes.length}바이트).`,
+      t('snapImport.rawLength', { n: bytes.length }),
     );
   }
   const label = options.fileName
     ? `Raw Hex · ${options.fileName}`
-    : `Raw Hex (${bytes.length}바이트)`;
+    : t('snapImport.rawHexLabelBytes', { n: bytes.length });
   const candidate = buildCandidate({
     index: 0,
     format: 'raw-hex',
     label,
     rawBytes: bytes,
-    notes: [`원본 ${bytes.length}바이트`],
+    notes: [t('snapImport.rawHexNote', { n: bytes.length })],
   });
   return { format: 'raw-hex', candidates: [candidate], skipped: [] };
 }
@@ -674,24 +675,24 @@ function parseRawHexSnapshot(text: string, options: ParseSnapshotOptions): Snaps
 
 export function parseSnapshotText(text: string, options: ParseSnapshotOptions = {}): SnapshotParseResult {
   if (typeof text !== 'string') {
-    throw new SnapshotImportError('INVALID_ENCODING', '스냅샷 내용을 문자열로 읽을 수 없어요.');
+    throw new SnapshotImportError('INVALID_ENCODING', t('snapImport.stringRead'));
   }
   if (text.length > MAX_SNAPSHOT_FILE_BYTES) {
     throw new SnapshotImportError(
       'TOO_LARGE',
-      '스냅샷 파일이 16 MiB 제한을 넘어요. 파일 크기를 줄여 다시 시도해 주세요.',
+      t('snapImport.tooLarge'),
     );
   }
   const withoutBom = text.replace(/^\uFEFF/, '');
   if (new TextEncoder().encode(withoutBom).byteLength > MAX_SNAPSHOT_FILE_BYTES) {
     throw new SnapshotImportError(
       'TOO_LARGE',
-      '스냅샷 파일이 16 MiB 제한을 넘어요. 파일 크기를 줄여 다시 시도해 주세요.',
+      t('snapImport.tooLarge'),
     );
   }
   const trimmed = withoutBom.trim();
   if (trimmed.length === 0) {
-    throw new SnapshotImportError('EMPTY_INPUT', '가져올 스냅샷 내용이 비어 있어요.');
+    throw new SnapshotImportError('EMPTY_INPUT', t('snapImport.emptyInput'));
   }
 
   if (trimmed.startsWith('{')) {
@@ -700,10 +701,10 @@ export function parseSnapshotText(text: string, options: ParseSnapshotOptions = 
       parsed = JSON.parse(trimmed);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new SnapshotImportError('INVALID_JSON', `JSON 파일을 해석하지 못했어요: ${message}`);
+      throw new SnapshotImportError('INVALID_JSON', t('snapImport.jsonParse', { message }));
     }
     if (!isRecord(parsed)) {
-      throw new SnapshotImportError('UNSUPPORTED_FORMAT', '지원하지 않는 JSON 형식이에요.');
+      throw new SnapshotImportError('UNSUPPORTED_FORMAT', t('snapImport.unsupportedJson'));
     }
     assertModelMatches(parsed);
     assertDeviceIdsMatch(parsed);
@@ -732,7 +733,7 @@ export function parseSnapshotText(text: string, options: ParseSnapshotOptions = 
   }
 
   if (trimmed.startsWith('[') && /^\s*\[\s*[{"]/.test(trimmed)) {
-    throw new SnapshotImportError('UNSUPPORTED_FORMAT', '지원하지 않는 JSON 배열 형식이에요.');
+    throw new SnapshotImportError('UNSUPPORTED_FORMAT', t('snapImport.unsupportedArray'));
   }
 
   return parseRawHexSnapshot(trimmed, options);
@@ -740,19 +741,19 @@ export function parseSnapshotText(text: string, options: ParseSnapshotOptions = 
 
 export function parseSnapshotBytes(input: Uint8Array, fileName?: string): SnapshotParseResult {
   if (!(input instanceof Uint8Array)) {
-    throw new SnapshotImportError('INVALID_ENCODING', '스냅샷 파일을 바이트로 읽을 수 없어요.');
+    throw new SnapshotImportError('INVALID_ENCODING', t('snapImport.bytesRead'));
   }
   if (input.byteLength > MAX_SNAPSHOT_FILE_BYTES) {
     throw new SnapshotImportError(
       'TOO_LARGE',
-      '스냅샷 파일이 16 MiB 제한을 넘어요. 파일 크기를 줄여 다시 시도해 주세요.',
+      t('snapImport.tooLarge'),
     );
   }
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(input);
   } catch {
-    throw new SnapshotImportError('INVALID_ENCODING', '스냅샷 파일을 UTF-8 텍스트로 읽을 수 없어요.');
+    throw new SnapshotImportError('INVALID_ENCODING', t('snapImport.utf8Read'));
   }
   return parseSnapshotText(text, fileName ? { fileName } : {});
 }
@@ -761,7 +762,7 @@ export async function parseSnapshotFile(file: File): Promise<SnapshotParseResult
   if (file.size > MAX_SNAPSHOT_FILE_BYTES) {
     throw new SnapshotImportError(
       'TOO_LARGE',
-      '스냅샷 파일이 16 MiB 제한을 넘어요. 파일 크기를 줄여 다시 시도해 주세요.',
+      t('snapImport.tooLarge'),
     );
   }
   const buffer = await file.arrayBuffer();

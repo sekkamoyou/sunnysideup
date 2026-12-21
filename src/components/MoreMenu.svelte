@@ -1,42 +1,43 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { Check, ChevronDown } from '@lucide/svelte';
+  import { t } from '../lib/i18n.js';
   import { tick } from 'svelte';
 
   interface Props {
     connected: boolean;
     busy: boolean;
-    webHidSupported: boolean;
     canRefresh: boolean;
     canDisconnect: boolean;
     factoryResetEnabled: boolean;
     solid: boolean;
-    onConnectReal: () => void;
-    onStartVirtual: () => void;
+    firmwareLabel: string | null;
+    readOnlyFallback: boolean;
+    canRevertToDevice: boolean;
     onRefresh: () => void;
-    onDisconnect: () => void;
-    onOpenProfiles: () => void;
     onOpenDiagnostics: () => void;
+    onDisconnect: () => void;
     onToggleSolid: () => void;
     onRequestFactoryReset: () => void;
+    onRevertToDevice: () => void;
   }
 
   let {
     connected,
     busy,
-    webHidSupported,
     canRefresh,
     canDisconnect,
     factoryResetEnabled,
     solid,
-    onConnectReal,
-    onStartVirtual,
+    firmwareLabel,
+    readOnlyFallback,
+    canRevertToDevice,
     onRefresh,
-    onDisconnect,
-    onOpenProfiles,
     onOpenDiagnostics,
+    onDisconnect,
     onToggleSolid,
     onRequestFactoryReset,
+    onRevertToDevice,
   }: Props = $props();
 
   let menuOpen = $state(false);
@@ -128,74 +129,49 @@
   }}
 />
 
-<div class="ny-menu-anchor" bind:this={menuAnchor}>
+<div class="ny-menu-anchor ssu-device-menu-anchor" bind:this={menuAnchor}>
   <button
-    class="ny-button ny-button--outline ny-button--sm"
+    class="ny-button ny-button--outline ny-button--sm ssu-device-trigger"
     type="button"
-    id="more-menu-trigger"
+    id="device-menu-trigger"
     aria-haspopup="menu"
     aria-expanded={menuOpen}
-    aria-controls="more-menu"
+    aria-controls="device-menu"
+    aria-label={t('header.deviceMenuAria')}
     bind:this={menuTrigger}
     onclick={() => (menuOpen ? closeMenu(true) : void openMenu())}
     onkeydown={triggerKey}
   >
-    더보기
-    <ChevronDown class="ny-icon" aria-hidden="true" />
+    <span class="ssu-device-trigger__status" aria-hidden="true">
+      <span class="ssu-device-trigger__dot"></span>
+    </span>
+    <span class="ssu-device-trigger__label">OP1 8K v2</span>
+    <ChevronDown class="ny-icon ssu-device-trigger__chevron" aria-hidden="true" />
   </button>
   <div
-    class="ny-menu ny-menu--end ny-material--veil"
+    class="ny-menu ny-material--veil ssu-device-menu"
     class:ssu-menu-above={menuAbove}
-    id="more-menu"
+    id="device-menu"
     role="menu"
     tabindex="-1"
-    aria-labelledby="more-menu-trigger"
+    aria-labelledby="device-menu-trigger"
     bind:this={menu}
     hidden={!menuOpen}
     onkeydown={menuKey}
   >
-    <button
-      class="ny-menu-item"
-      role="menuitem"
-      tabindex="-1"
-      type="button"
-      disabled={!webHidSupported || busy}
-      onclick={() => select(onConnectReal)}>실물 마우스 연결</button
-    >
-    <button
-      class="ny-menu-item"
-      role="menuitem"
-      tabindex="-1"
-      type="button"
-      disabled={busy}
-      onclick={() => select(onStartVirtual)}>가상 기기 연결</button
-    >
-    <button
-      class="ny-menu-item"
-      role="menuitem"
-      tabindex="-1"
-      type="button"
-      disabled={!canRefresh}
-      onclick={() => select(onRefresh)}>마우스에서 다시 읽기</button
-    >
-    <button
-      class="ny-menu-item"
-      role="menuitem"
-      tabindex="-1"
-      type="button"
-      disabled={!canDisconnect}
-      onclick={() => select(onDisconnect)}>연결 해제</button
-    >
+    <div class="ssu-menu-info" role="none">
+      <span>{t('menu.firmware')}</span>
+      <strong>{firmwareLabel ?? t('menu.checking')}</strong>
+    </div>
     <hr class="ny-divider" />
     <button
       class="ny-menu-item"
       role="menuitem"
       tabindex="-1"
       type="button"
-      onclick={() => select(onOpenProfiles)}
+      disabled={!canRefresh}
+      onclick={() => select(onRefresh)}>{t('menu.refresh')}</button
     >
-      프로필 · 백업
-    </button>
     <button
       class="ny-menu-item"
       role="menuitem"
@@ -203,20 +179,33 @@
       type="button"
       onclick={() => select(onOpenDiagnostics)}
     >
-      진단 도구
+      {t('menu.diagnostics')}
     </button>
+    {#if readOnlyFallback}
+      <button
+        class="ny-menu-item"
+        role="menuitem"
+        tabindex="-1"
+        type="button"
+        disabled={!canRevertToDevice}
+        onclick={() => select(onRevertToDevice)}>{t('menu.revertDevice')}</button
+      >
+    {/if}
+    <hr class="ny-divider" />
     <button
-      class="ny-menu-item"
+      class="ny-menu-item ssu-menu-item--checkable"
       role="menuitemcheckbox"
       aria-checked={solid}
       tabindex="-1"
       type="button"
       onclick={() => select(onToggleSolid)}
     >
-      <span class="ssu-menu-check" aria-hidden="true">
-        {#if solid}<Check class="ny-icon ny-icon--sm" />{/if}
-      </span>
-      불투명 표면 사용
+      {t('menu.solid')}
+      {#if solid}
+        <span class="ssu-menu-check" aria-hidden="true">
+          <Check class="ny-icon ny-icon--sm" />
+        </span>
+      {/if}
     </button>
     <hr class="ny-divider" />
     <button
@@ -225,7 +214,15 @@
       tabindex="-1"
       type="button"
       disabled={!connected || !factoryResetEnabled || busy}
-      onclick={() => select(onRequestFactoryReset)}>공장 초기화…</button
+      onclick={() => select(onRequestFactoryReset)}>{t('menu.factoryReset')}</button
+    >
+    <button
+      class="ny-menu-item"
+      role="menuitem"
+      tabindex="-1"
+      type="button"
+      disabled={!canDisconnect}
+      onclick={() => select(onDisconnect)}>{t('menu.disconnect')}</button
     >
   </div>
 </div>

@@ -1,8 +1,11 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-  import { Download, FileUp, Plus, Trash, X } from '@lucide/svelte';
+  import { Download, Ellipsis, FileUp, Plus, X } from '@lucide/svelte';
+  import { tick } from 'svelte';
   import type { MouseProfileV1, RawBackupV1 } from 'libyolk';
-  import { formatDateTime, formatFirmwareVersion } from '../lib/format.js';
+  import { formatBackupDate, formatFirmwareVersion } from '../lib/format.js';
+  import { MOUSE_LED_COLORS } from '../lib/design-vectors.js';
+  import { formatNumber, t } from '../lib/i18n.js';
 
   interface Props {
     open: boolean;
@@ -10,6 +13,8 @@
     backups: readonly RawBackupV1[];
     storageError: string | null;
     sessionReady: boolean;
+    canRestore?: boolean;
+    startInSave?: boolean;
     onClose: () => void;
     onSaveProfile: (name: string) => string | null;
     onLoadProfile: (profile: MouseProfileV1) => void;
@@ -26,6 +31,8 @@
     backups,
     storageError,
     sessionReady,
+    canRestore,
+    startInSave = false,
     onClose,
     onSaveProfile,
     onLoadProfile,
@@ -39,9 +46,15 @@
   let dialogEl: HTMLDialogElement | null = $state(null);
   let nameInput: HTMLInputElement | null = $state(null);
   let fileInput: HTMLInputElement | null = $state(null);
+  let saveButton: HTMLButtonElement | null = $state(null);
+  let closeButton: HTMLButtonElement | null = $state(null);
   let profileName = $state('');
   let localError = $state<string | null>(null);
+  let showSaveForm = $state(false);
+  let openMenuIndex = $state<number | null>(null);
   let suppressClose = false;
+
+  const restoreAllowed = $derived(canRestore ?? sessionReady);
 
   $effect(() => {
     const isOpen = open;
@@ -49,7 +62,8 @@
     if (!dialog) return;
     if (isOpen) {
       if (!dialog.open) dialog.showModal();
-      queueMicrotask(() => nameInput?.focus());
+      const focusTarget = showSaveForm ? null : saveButton && !saveButton.disabled ? saveButton : closeButton;
+      focusTarget?.focus();
     } else if (dialog.open) {
       suppressClose = true;
       dialog.close();
@@ -58,8 +72,20 @@
 
   $effect(() => {
     if (!open) {
+      showSaveForm = false;
       localError = null;
       profileName = '';
+      openMenuIndex = null;
+      return;
+    }
+    if (startInSave && sessionReady) {
+      showSaveForm = true;
+    }
+  });
+
+  $effect(() => {
+    if (open && showSaveForm) {
+      queueMicrotask(() => nameInput?.focus());
     }
   });
 
@@ -77,10 +103,22 @@
     if (open) onClose();
   }
 
+  function beginSave(): void {
+    if (!sessionReady) return;
+    localError = null;
+    showSaveForm = true;
+  }
+
+  function cancelSave(): void {
+    showSaveForm = false;
+    localError = null;
+    profileName = '';
+  }
+
   function save(): void {
     const name = profileName.trim();
     if (!name) {
-      localError = '프로필 이름을 입력해 주세요.';
+      localError = t('preset.nameRequired');
       return;
     }
     const error = onSaveProfile(name);
@@ -90,6 +128,12 @@
     }
     localError = null;
     profileName = '';
+    showSaveForm = false;
+  }
+
+  function handleSaveSubmit(event: SubmitEvent): void {
+    event.preventDefault();
+    save();
   }
 
   async function importFile(event: Event): Promise<void> {
@@ -102,45 +146,116 @@
       const error = onImportProfile(text, file.name);
       localError = error;
     } catch (error) {
-      localError = `파일을 읽지 못했어요: ${error instanceof Error ? error.message : String(error)}`;
+      localError = t('preset.fileReadFailed', {
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
-  function sourceLabel(backup: RawBackupV1): string {
-    if (backup.source === 'webhid') return '실물 기기';
-    if (backup.source === 'mock') return '가상 기기';
-    return '출처 미상';
+  function presetMeta(profile: MouseProfileV1): { text: string; color: string } {
+    const patch = profile.patch;
+    const activeRaw = patch.activeStageIndex;
+    const activeIndex = typeof activeRaw === 'number' && activeRaw >= 0 && activeRaw <= 3 ? activeRaw : 0;
+    let stage: { xySplit?: boolean; x?: number; y?: number } | undefined;
+    const stages = patch.cpiStages;
+    if (Array.isArray(stages)) {
+      stage = stages[activeIndex];
+    } else if (stages && typeof stages === 'object') {
+      stage = (stages as Readonly<Record<number, { xySplit?: boolean; x?: number; y?: number } | undefined>>)[
+        activeIndex
+      ];
+    }
+    let cpiText = '—';
+    if (typeof stage?.x === 'number') {
+      cpiText =
+        stage.xySplit === true && typeof stage.y === 'number'
+          ? `${formatNumber(stage.x)} × ${formatNumber(stage.y)}`
+          : formatNumber(stage.x);
+    }
+    const pollingText =
+      typeof patch.pollingHz === 'number'
+        ? t('common.hz', { value: formatNumber(patch.pollingHz) })
+        : patch.glassMode === true
+          ? t('preset.pollingLocked')
+          : '—';
+    return {
+      text: t('preset.meta', { n: activeIndex + 1, cpi: cpiText, polling: pollingText }),
+      color: MOUSE_LED_COLORS[activeIndex] ?? MOUSE_LED_COLORS[0],
+    };
   }
 
   function backupFirmware(backup: RawBackupV1): string {
     return backup.firmwareVersion || formatFirmwareVersion(backup.firmwareRaw);
   }
+
+  function togglePresetMenu(index: number): void {
+    if (openMenuIndex === index) {
+      openMenuIndex = null;
+      return;
+    }
+    openMenuIndex = index;
+    void tick().then(() => {
+      const firstItem = dialogEl?.querySelector<HTMLButtonElement>(
+        `#preset-menu-${index} [role="menuitem"]`,
+      );
+      firstItem?.focus();
+    });
+  }
+
+  function closePresetMenu(restoreFocus = false, index?: number): void {
+    const current = index ?? openMenuIndex;
+    openMenuIndex = null;
+    if (restoreFocus && current !== null) {
+      queueMicrotask(() => {
+        dialogEl
+          ?.querySelector<HTMLButtonElement>(`[data-preset-menu-button="${current}"]`)
+          ?.focus();
+      });
+    }
+  }
+
+  function onWindowPointerDown(event: PointerEvent): void {
+    if (openMenuIndex === null) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('.ssu-preset-menu-anchor')) return;
+    closePresetMenu(false);
+  }
+
+  function onWindowKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && openMenuIndex !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePresetMenu(true);
+    }
+  }
 </script>
 
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
+
 <dialog
-  class="ny-sheet"
+  class="ny-sheet ssu-sheet--presets"
   aria-labelledby="profile-sheet-title"
-  aria-describedby="profile-sheet-desc"
   bind:this={dialogEl}
   onclose={handleClose}
 >
-  <div class="ssu-sheet-head">
-    <div class="ny-stack ssu-stack-tight">
-      <h2 id="profile-sheet-title" class="ny-section-title">프로필 · 백업</h2>
-      <p id="profile-sheet-desc" class="ny-caption">
-        자주 쓰는 설정은 프로필로 저장하고, 마우스에서 읽은 원본 설정은 백업으로 보관해요.
-      </p>
-    </div>
-    <button class="ny-button ny-button--icon" type="button" aria-label="프로필 · 백업 닫기" onclick={close}>
-      <X class="ny-icon" aria-hidden="true" />
+  <div class="ssu-sheet-head ssu-preset-head">
+    <h2 id="profile-sheet-title" class="ssu-card-title">{t('preset.title')}</h2>
+    <button
+      class="ny-button ny-button--subtle ny-button--icon ssu-sheet-close"
+      type="button"
+      aria-label={t('preset.closeAria')}
+      bind:this={closeButton}
+      onclick={close}
+    >
+      <X class="ny-icon ny-icon--lg" aria-hidden="true" />
     </button>
   </div>
 
-  <div class="ny-overlay-body ny-stack">
+  <div class="ssu-preset-body">
     {#if storageError}
       <div class="ny-alert ny-alert--warn">
         <div>
-          <strong>저장소를 읽는 중 문제가 있었어요</strong>
+          <strong>{t('preset.storageErrorTitle')}</strong>
           <p>{storageError}</p>
         </div>
       </div>
@@ -148,152 +263,181 @@
     {#if localError}
       <div class="ny-alert ny-alert--danger" role="alert">
         <div>
-          <strong>저장하지 못했어요</strong>
+          <strong>{t('preset.saveErrorTitle')}</strong>
           <p>{localError}</p>
         </div>
       </div>
     {/if}
 
-    <section class="ny-stack" aria-labelledby="profiles-title">
-      <div class="ny-stack ssu-stack-tight">
-        <h3 id="profiles-title" class="ny-feed-title">로컬 프로필</h3>
-        <p class="ny-caption">지금 초안을 이름 붙여 저장하거나, 저장해 둔 프로필을 초안으로 불러와요.</p>
-      </div>
-
-      <div class="ssu-inline-form">
+    <button
+      class="ny-button ssu-preset-save-btn"
+      type="button"
+      bind:this={saveButton}
+      disabled={!sessionReady}
+      onclick={beginSave}
+    >
+      <Plus class="ny-icon" aria-hidden="true" />
+      {t('preset.saveCurrent')}
+    </button>
+    {#if showSaveForm}
+      <form class="ssu-preset-save-form" onsubmit={handleSaveSubmit}>
         <label class="ny-field ssu-grow" for="profile-name">
-          <span class="ny-field__label">프로필 이름</span>
+          <span class="ny-field__label">{t('preset.nameLabel')}</span>
           <input
             id="profile-name"
             class="ny-input"
             type="text"
-            placeholder="예: FPS 4K"
+            placeholder={t('preset.namePlaceholder')}
             bind:this={nameInput}
             bind:value={profileName}
-            disabled={!sessionReady}
           />
         </label>
-        <button
-          class="ny-button ny-button--secondary"
-          type="button"
-          onclick={save}
-          disabled={!sessionReady || profileName.trim().length === 0}
-        >
-          <Plus class="ny-icon" aria-hidden="true" />
-          초안 저장
-        </button>
-      </div>
-      {#if !sessionReady}
-        <p class="ny-field__hint">마우스를 연결한 뒤 지금 초안을 프로필로 저장할 수 있어요.</p>
-      {/if}
-
-      <div class="ny-actions">
-        <input
-          class="ny-visually-hidden"
-          type="file"
-          accept=".json,application/json"
-          bind:this={fileInput}
-          onchange={importFile}
-          tabindex="-1"
-          aria-hidden="true"
-        />
-        <button
-          class="ny-button ny-button--outline ny-button--sm"
-          type="button"
-          onclick={() => fileInput?.click()}
-        >
-          <FileUp class="ny-icon ny-icon--sm" aria-hidden="true" />
-          JSON 가져오기
-        </button>
-      </div>
-
-      {#if profiles.length === 0}
-        <div class="ny-empty">
-          <strong>저장한 프로필이 없어요</strong>
-          <p>설정을 바꾼 뒤 이름을 붙여 저장해 보세요.</p>
+        <div class="ny-actions">
+          <button class="ny-button ny-button--secondary ny-button--sm" type="button" onclick={cancelSave}>
+            {t('common.cancel')}
+          </button>
+          <button class="ny-button ny-button--sm" type="submit">{t('common.save')}</button>
         </div>
-      {:else}
-        <ul class="ny-list--compact" aria-label="로컬 프로필 목록">
-          {#each profiles as profile, index (profile.createdAt + profile.name + index)}
-            <li class="ny-list-row ny-list-row--top">
-              <div>
-                <strong>{profile.name}</strong>
-                <p class="ny-caption">{formatDateTime(Date.parse(profile.createdAt) || Date.now())}</p>
-              </div>
-              <div class="ny-actions">
-                <button
-                  class="ny-button ny-button--secondary ny-button--sm"
-                  type="button"
-                  disabled={!sessionReady}
-                  onclick={() => onLoadProfile(profile)}
-                >
-                  불러오기
-                </button>
-                <button
-                  class="ny-button ny-button--outline ny-button--sm"
-                  type="button"
-                  onclick={() => onExportProfile(profile)}
-                >
-                  <Download class="ny-icon ny-icon--sm" aria-hidden="true" />
-                  내보내기
-                </button>
-                <button
-                  class="ny-button ny-button--subtle ny-button--sm"
-                  type="button"
-                  onclick={() => onDeleteProfile(index)}
-                >
-                  <Trash class="ny-icon ny-icon--sm" aria-hidden="true" />
-                  삭제
-                </button>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
+      </form>
+    {/if}
 
-    <hr class="ny-divider" />
-
-    <section class="ny-stack" aria-labelledby="backups-title">
-      <div class="ny-stack ssu-stack-tight">
-        <h3 id="backups-title" class="ny-feed-title">원본 백업</h3>
-        <p class="ny-caption">
-          마우스에서 읽은 설정 원본을 출처와 펌웨어별로 보관해요. 복원 전에는 꼭 한 번 더 확인해요.
-        </p>
+    {#if profiles.length === 0}
+      <div class="ny-empty ssu-preset-empty">
+        <strong>{t('preset.emptyTitle')}</strong>
+        <p>{t('preset.emptyBody')}</p>
       </div>
+    {:else}
+      <ul class="ssu-preset-list" aria-label={t('preset.listAria')}>
+        {#each profiles as profile, index (profile.createdAt + profile.name + index)}
+          {@const meta = presetMeta(profile)}
+          <li class="ssu-preset-row">
+            <div class="ssu-preset-text">
+              <strong class="ssu-preset-name">{profile.name}</strong>
+              <span class="ssu-preset-meta">
+                <span class="ssu-preset-led" style={`background:${meta.color}`} aria-hidden="true"></span>
+                <span>{meta.text}</span>
+              </span>
+            </div>
+            <div class="ssu-preset-actions">
+              <button
+                class="ny-button ny-button--subtle ny-button--sm"
+                type="button"
+                disabled={!sessionReady}
+                onclick={() => onLoadProfile(profile)}
+              >
+                {t('preset.load')}
+              </button>
+              <div class="ny-menu-anchor ssu-preset-menu-anchor">
+                <button
+                  class="ny-button ny-button--subtle ny-button--icon ssu-preset-menu-btn"
+                  type="button"
+                  aria-label={t('preset.menuAria', { name: profile.name })}
+                  aria-haspopup="menu"
+                  aria-expanded={openMenuIndex === index}
+                  aria-controls={`preset-menu-${index}`}
+                  data-preset-menu-button={index}
+                  onclick={() => togglePresetMenu(index)}
+                >
+                  <Ellipsis class="ny-icon" aria-hidden="true" />
+                </button>
+                {#if openMenuIndex === index}
+                  <div
+                    class="ny-menu ny-menu--end ny-material--veil ssu-preset-menu"
+                    id={`preset-menu-${index}`}
+                    role="menu"
+                    tabindex="-1"
+                    aria-label={t('preset.menuAria', { name: profile.name })}
+                  >
+                    <button
+                      class="ny-menu-item"
+                      role="menuitem"
+                      tabindex="-1"
+                      type="button"
+                      onclick={() => {
+                        closePresetMenu(false);
+                        onExportProfile(profile);
+                      }}
+                    >
+                      {t('preset.export')}
+                    </button>
+                    <button
+                      class="ny-menu-item ny-menu-item--danger"
+                      role="menuitem"
+                      tabindex="-1"
+                      type="button"
+                      onclick={() => {
+                        closePresetMenu(false, index);
+                        onDeleteProfile(index);
+                      }}
+                    >
+                      {t('common.delete')}
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
+    <div class="ssu-preset-import-row">
+      <input
+        class="ny-visually-hidden"
+        type="file"
+        accept=".json,application/json"
+        bind:this={fileInput}
+        onchange={importFile}
+        tabindex="-1"
+        aria-hidden="true"
+      />
+      <button
+        class="ny-button ny-button--outline ny-button--sm"
+        type="button"
+        onclick={() => fileInput?.click()}
+      >
+        <FileUp class="ny-icon ny-icon--sm" aria-hidden="true" />
+        {t('preset.importJson')}
+      </button>
+    </div>
+
+    <section class="ssu-backup-section" aria-labelledby="backups-title">
+      <h3 id="backups-title" class="ssu-backup-legend">{t('preset.backupsTitle')}</h3>
       {#if backups.length === 0}
-        <div class="ny-empty">
-          <strong>저장된 원본 백업이 없어요</strong>
-          <p>마우스를 연결하면 지금 설정이 자동으로 첫 백업으로 추가돼요.</p>
+        <div class="ny-empty ssu-preset-empty">
+          <strong>{t('preset.backupsEmptyTitle')}</strong>
+          <p>{t('preset.backupsEmptyBody')}</p>
         </div>
       {:else}
-        <ul class="ny-list--compact" aria-label="원본 백업 목록">
+        <ul class="ssu-preset-list" aria-label={t('preset.backupsListAria')}>
           {#each backups as backup (backup.id ?? backup.sha256 + backup.createdAt)}
-            <li class="ny-list-row ny-list-row--top">
-              <div>
-                <strong>{sourceLabel(backup)} · {backupFirmware(backup)}</strong>
-                <p class="ny-caption">
-                  {backup.createdAt ? formatDateTime(backup.createdAt) : '시각 정보 없음'} · SHA-256
-                  <span class="ssu-mono">{backup.sha256.slice(0, 8)}</span>
-                </p>
+            {@const fw = backupFirmware(backup)}
+            <li class="ssu-preset-row ssu-backup-row">
+              <div class="ssu-preset-text">
+                <strong class="ssu-preset-name">OP1 8K v2</strong>
+                <span class="ssu-preset-meta">
+                  {t('preset.backupMeta', {
+                    date: backup.createdAt ? formatBackupDate(backup.createdAt) : t('preset.noTimestamp'),
+                    fw,
+                  })}
+                </span>
               </div>
-              <div class="ny-actions">
+              <div class="ssu-preset-actions">
                 <button
                   class="ny-button ny-button--outline ny-button--sm"
                   type="button"
                   onclick={() => onDownloadBackup(backup)}
                 >
                   <Download class="ny-icon ny-icon--sm" aria-hidden="true" />
-                  JSON
+                  {t('preset.download')}
                 </button>
                 <button
                   class="ny-button ny-button--secondary ny-button--sm"
                   type="button"
-                  disabled={!sessionReady}
+                  disabled={!sessionReady || !restoreAllowed}
                   onclick={() => onRestoreBackup(backup)}
                 >
-                  복원
+                  {t('preset.restore')}
                 </button>
               </div>
             </li>
@@ -301,9 +445,5 @@
         </ul>
       {/if}
     </section>
-  </div>
-
-  <div class="ny-actions ssu-sheet-footer">
-    <button class="ny-button ny-button--secondary" type="button" onclick={close}>닫기</button>
   </div>
 </dialog>

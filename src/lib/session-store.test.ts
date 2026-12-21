@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
+import { setLocale } from './i18n.js';
 import { OP1_8K_V2_FW0111_FIXTURE, YolkError, type HidTransport, type YolkLockManager } from 'libyolk';
 import { MockTransport, createMockOp1Transport, type MockTransportOptions } from 'libyolk/mock';
 import { WebHidTransport, type WebHidDeviceLike } from 'libyolk/webhid';
@@ -126,7 +127,12 @@ function createStore(harness: AdapterHarness): SunnySessionStore {
 }
 
 afterEach(() => {
+  setLocale(null);
   vi.useRealTimers();
+});
+
+beforeEach(() => {
+  setLocale('ko');
 });
 
 describe('SunnySessionStore — virtual mode without WebHID', () => {

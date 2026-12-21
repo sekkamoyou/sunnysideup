@@ -27,6 +27,7 @@ import {
   type SessionSource,
   type YolkLockManager,
 } from 'libyolk';
+import { t } from './i18n.js';
 import { clearPendingCommit, persistPendingCommit } from './pending-commit.js';
 
 /**
@@ -59,8 +60,7 @@ export interface SunnySessionTuning {
   readonly resetSettleDelayMs?: number;
 }
 
-const PENDING_STORAGE_WARNING =
-  '쓰기 상태를 브라우저 저장소에 기록하지 못했어요. 탭을 닫지 말고 마우스에서 다시 읽어 주세요.';
+const pendingStorageWarning = (): string => t('session.pendingWriteWarning');
 
 export interface SunnyStoreError {
   readonly code: string;
@@ -202,7 +202,7 @@ export class SunnySessionStore {
     if (!supported) {
       this.#setState({
         webHidSupported: false,
-        notice: '이 브라우저는 WebHID를 지원하지 않아요. 실물 기기는 Chrome이나 Edge에서 연결할 수 있어요.',
+        notice: t('session.webhidUnsupported'),
       });
       return null;
     }
@@ -238,9 +238,7 @@ export class SunnySessionStore {
       this.#setState({
         phase: this.#restoredPhase(previous.phase),
         error: null,
-        notice: keptExisting
-          ? '기기 선택을 취소했어요. 기존 연결은 그대로 유지돼요.'
-          : '기기 선택을 취소했어요.',
+        notice: keptExisting ? t('session.pickCancelledKept') : t('session.pickCancelled'),
       });
       return null;
     }
@@ -266,7 +264,6 @@ export class SunnySessionStore {
       const options: MouseSessionOptions = {
         transport,
         source: 'webhid',
-        // Phase 2 safety gate: real WebHID is ALWAYS read-only until Track A completes.
         writeScope: 'read-only',
         ...(locks ? { locks } : {}),
         ...this.#tuning,
@@ -309,7 +306,7 @@ export class SunnySessionStore {
     }
   }
 
-  /** Re-reads the current session config (read-only). */
+  /** Re-reads the current session config from the device. */
   async refresh(): Promise<void> {
     const session = this.#session;
     if (!session) return;
@@ -362,7 +359,7 @@ export class SunnySessionStore {
 
   #requireActiveSession(): MouseSession {
     const session = this.#session;
-    if (!session) throw new Error('연결된 마우스가 없어요.');
+    if (!session) throw new Error(t('session.noDevice'));
     return session;
   }
 
@@ -384,7 +381,7 @@ export class SunnySessionStore {
         startedAt: record.startedAt,
       });
       if (!result.ok) {
-        this.#setState({ notice: PENDING_STORAGE_WARNING });
+        this.#setState({ notice: pendingStorageWarning() });
       }
       return;
     }
@@ -393,7 +390,7 @@ export class SunnySessionStore {
     } else {
       clearPendingCommit();
     }
-    if (this.#state.notice === PENDING_STORAGE_WARNING) {
+    if (this.#state.notice === pendingStorageWarning()) {
       this.#setState({ notice: null });
     }
   }

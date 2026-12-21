@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
+  import { t } from '../lib/i18n.js';
   interface Props {
     open: boolean;
     title: string;
@@ -16,7 +17,7 @@
     title,
     description,
     confirmLabel,
-    cancelLabel = '취소',
+    cancelLabel = '',
     danger = true,
     onConfirm,
     onCancel,
@@ -74,7 +75,7 @@
   </div>
   <div class="ny-actions ssu-dialog-actions">
     <button class="ny-button ny-button--secondary" type="button" bind:this={cancelButton} onclick={cancel}>
-      {cancelLabel}
+      {cancelLabel || t('common.cancel')}
     </button>
     <button class={danger ? 'ny-button ny-button--danger' : 'ny-button'} type="button" onclick={confirm}>
       {confirmLabel}

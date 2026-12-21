@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { CircleExclamationPoint as CircleAlert, X } from '@lucide/svelte';
   import {
     createMouseProfile,
+    encodeConfigPatch,
     isYolkError,
     parseMouseProfile,
     type ConfigPatch,
+    type DecodedConfig,
     type MouseProfileV1,
     type RawBackupV1,
   } from 'libyolk';
@@ -26,12 +28,13 @@
     writeRawBackupList,
   } from './lib/backup-store.js';
   import {
-  applyErrorToastMessage,
-  factoryResetOutcomeNotice,
-  restoreOutcomeNotice,
-} from './lib/errors.js';
+    applyErrorToastMessage,
+    factoryResetOutcomeNotice,
+    errorHintKo,
+    errorTitleKo,
+    restoreOutcomeNotice,
+  } from './lib/errors.js';
   import {
-    applyActionToSlot,
     applyLeftHandedToggle,
     applyPatchToDraft,
     buildPatchFromDraft,
@@ -39,15 +42,13 @@
     cloneDraft,
     draftFromDecoded,
     isDraftLeftHanded,
-    isOnlyLeftClickSlot,
     type DriverDraft,
   } from './lib/driver-draft.js';
-  import { buttonSlotShortLabelKo } from './lib/format.js';
+  import type { SectionTab } from './lib/sections.js';
+  import { applyDocumentLocale, t } from './lib/i18n.js';
   import AppHeader from './components/AppHeader.svelte';
-  import LandingPanel from './components/LandingPanel.svelte';
-  import MouseDiagram from './components/MouseDiagram.svelte';
+  import MouseStage from './components/MouseStage.svelte';
   import DriverSettings from './components/DriverSettings.svelte';
-  import ButtonMappingSheet from './components/ButtonMappingSheet.svelte';
   import ProfileBackupSheet from './components/ProfileBackupSheet.svelte';
   import DiagnosticsSheet from './components/DiagnosticsSheet.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
@@ -86,8 +87,9 @@
   let backups = $state<RawBackupV1[]>([]);
   let storageError = $state<string | null>(null);
   let draft = $state<DriverDraft | null>(null);
-  let selectedSlot = $state<number | null>(null);
-  let mappingSlot = $state<number | null>(null);
+  let activeTab = $state<SectionTab>('performance');
+  let selectedStage = $state(0);
+  let selectedSlot = $state(0);
   let profileOpen = $state(false);
   let diagnosticsOpen = $state(false);
   let factoryOpen = $state(false);
@@ -97,9 +99,27 @@
   let toasts = $state<ToastItem[]>([]);
   let toastAnnouncement = $state('');
   let toastSeq = 0;
+  const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  const toastTiming = new Map<
+    number,
+    { duration: number; remaining: number; startedAt: number }
+  >();
+  const toastHovered = new Set<number>();
+  const toastFocused = new Set<number>();
   let lastMirrorKey = '';
   let lastAutoBackupKey = '';
   let beforeUnloadHandler: ((event: BeforeUnloadEvent) => void) | null = null;
+
+  let cancelConfirmOpen = $state(false);
+  let disconnectConfirmOpen = $state(false);
+  let pendingProfileLoad = $state<MouseProfileV1 | null>(null);
+  let pendingDeleteIndex = $state<number | null>(null);
+  let refreshConfirmOpen = $state(false);
+  let revertConfirmOpen = $state(false);
+  let readOnlyBaseline = $state<DecodedConfig | null>(null);
+  let disconnectNotice = $state<string | null>(null);
+  let suppressDisconnectNotice = false;
+  let wasConnected = false;
 
   function loadSolidPreference(): boolean {
     try {
@@ -121,17 +141,30 @@
   const mirror = $derived(snapshot?.mirror ?? null);
   const decoded = $derived(mirror?.decoded ?? null);
   const source = $derived(viewState.activeSource ?? snapshot?.source ?? null);
-  const connected = $derived(snapshot !== null && mirror !== null && decoded !== null);
+  const connected = $derived(
+    snapshot !== null &&
+      mirror !== null &&
+      decoded !== null &&
+      snapshot.status === 'ready' &&
+      !snapshot.poisoned &&
+      viewState.phase !== 'disconnected' &&
+      viewState.phase !== 'error',
+  );
   const busy = $derived(viewState.phase === 'requesting' || viewState.phase === 'connecting');
   const capabilities = $derived(snapshot?.capabilities ?? null);
-  const readOnlyPreview = $derived(source === 'webhid');
+  const writeEnabled = $derived(capabilities?.writeEnabled === true);
+  const readOnlyFallback = $derived(source === 'webhid' && !writeEnabled);
   const leftHanded = $derived(draft ? isDraftLeftHanded(draft) : false);
+  // Read-only fallback hardware keeps a local baseline (connection read, last save, or last load)
+  // so unsaved-change tracking and cancel never imply a device write.
+  const diffBase = $derived(readOnlyFallback && readOnlyBaseline ? readOnlyBaseline : decoded);
   const dirtyInfo = $derived(
-    draft && decoded
-      ? buildPatchFromDraft(decoded, draft)
+    draft && diffBase
+      ? buildPatchFromDraft(diffBase, draft)
       : { patch: {} as ConfigPatch, changes: [] as { readonly id: string; readonly label: string }[] },
   );
   const dirty = $derived(dirtyInfo.changes.length > 0);
+  const dirtyCount = $derived(dirtyInfo.changes.length);
   const lines = $derived(dirtyInfo.changes.map((change) => change.label));
 
   const mirrorKey = $derived.by(() => {
@@ -145,27 +178,9 @@
     return `${snapshot.source}:${snapshot.generation}:${mirror.generation}:${(hash >>> 0).toString(16)}`;
   });
 
-  const canApply = $derived(
-    capabilities?.writeEnabled === true && !applyInFlight && !(snapshot?.commitUnknown ?? false) && !busy,
-  );
-  const applyBlockHint = $derived.by(() => {
-    if (!capabilities) return '마우스 정보를 불러오는 중이에요.';
-    if (snapshot?.commitUnknown) return '마우스에서 다시 읽어 실제 설정을 확인한 뒤 적용할 수 있어요.';
-    if (!capabilities.writeEnabled) {
-      return readOnlyPreview
-        ? '실물 마우스는 읽기 전용 미리보기 모드예요.'
-        : '지금은 적용할 수 없어요.';
-    }
-    return '';
-  });
-
-  const mappingButton = $derived(
-    mappingSlot !== null && draft
-      ? (draft.buttons.find((button) => button.slot === mappingSlot) ?? null)
-      : null,
-  );
-  const mappingOnlyLeftClick = $derived(
-    mappingSlot !== null && draft ? isOnlyLeftClickSlot(draft, mappingSlot) : false,
+  const canApply = $derived(writeEnabled && !applyInFlight && !(snapshot?.commitUnknown ?? false) && !busy);
+  const deviceDiffers = $derived(
+    draft && decoded ? buildPatchFromDraft(decoded, draft).changes.length > 0 : false,
   );
 
   $effect(() => {
@@ -174,6 +189,11 @@
 
   $effect(() => {
     const key = mirrorKey;
+    if (!connected) {
+      // Let the disconnect transition capture unsaved changes before clearing the draft.
+      lastMirrorKey = '';
+      return;
+    }
     if (!mirror || !decoded || !key) {
       draft = null;
       lastMirrorKey = '';
@@ -181,7 +201,41 @@
     }
     if (key !== lastMirrorKey) {
       lastMirrorKey = key;
-      draft = draftFromDecoded(decoded);
+      const next = draftFromDecoded(decoded);
+      draft = next;
+      readOnlyBaseline = readOnlyFallback ? decoded : null;
+      selectedStage = next.activeStageIndex;
+      selectedSlot = 0;
+    }
+  });
+
+  $effect(() => {
+    const isConnected = connected;
+    if (isConnected) {
+      wasConnected = true;
+      disconnectNotice = null;
+      return;
+    }
+    if (wasConnected) {
+      wasConnected = false;
+      const hadUnsaved = draft !== null && dirty;
+      const lostCount = dirtyCount;
+      if (hadUnsaved && !suppressDisconnectNotice) {
+        disconnectNotice = t('app.disconnectedBody', { count: lostCount });
+      }
+      suppressDisconnectNotice = false;
+      draft = null;
+      readOnlyBaseline = null;
+      selectedSlot = 0;
+      selectedStage = 0;
+    } else if (suppressDisconnectNotice) {
+      suppressDisconnectNotice = false;
+    }
+  });
+
+  $effect(() => {
+    if (!connected && activeTab !== 'performance') {
+      activeTab = 'performance';
     }
   });
 
@@ -208,11 +262,12 @@
       storageError = null;
     } else {
       storageError = write.error;
-      addToast('danger', write.error ?? '백업을 저장하지 못했어요.');
+      addToast('danger', write.error ?? t('app.toast.backupSaveFailed'));
     }
   });
 
   onMount(() => {
+    applyDocumentLocale();
     theme = loadTheme();
     solid = loadSolidPreference();
     pendingView = readPendingCommit();
@@ -231,13 +286,31 @@
       snapshots = next;
     });
     beforeUnloadHandler = (event: BeforeUnloadEvent) => {
-      if (applyInFlight) {
+      if (applyInFlight || dirty) {
         event.preventDefault();
         event.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', beforeUnloadHandler);
+
+    // Test/development-only entry for the virtual fixture device; not exposed in the main UI.
+    let virtualRequested = false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      virtualRequested = params.get('virtual') === '1' || params.get('virtual') === 'true';
+    } catch {
+      virtualRequested = false;
+    }
+    if (virtualRequested) {
+      void startVirtual();
+    }
+
     return () => {
+      for (const timer of toastTimers.values()) clearTimeout(timer);
+      toastTimers.clear();
+      toastTiming.clear();
+      toastHovered.clear();
+      toastFocused.clear();
       if (beforeUnloadHandler) window.removeEventListener('beforeunload', beforeUnloadHandler);
       unsubscribeSession();
       unsubscribeSnapshots();
@@ -245,16 +318,106 @@
     };
   });
 
+  function toastDuration(tone: ToastItem['tone']): number {
+    return tone === 'ok' || tone === 'info' ? 3000 : 8000;
+  }
+
+  function isToastHeld(id: number): boolean {
+    return toastHovered.has(id) || toastFocused.has(id);
+  }
+
+  function clearToastTimer(id: number): void {
+    const timer = toastTimers.get(id);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    toastTimers.delete(id);
+  }
+
+  function scheduleToastTimer(id: number, delay: number): void {
+    clearToastTimer(id);
+    const timing = toastTiming.get(id);
+    if (!timing) return;
+    timing.startedAt = Date.now();
+    const timer = setTimeout(() => {
+      toastTimers.delete(id);
+      dismissToast(id);
+    }, Math.max(0, delay));
+    toastTimers.set(id, timer);
+  }
+
+  function armToast(id: number, tone: ToastItem['tone']): void {
+    const duration = toastDuration(tone);
+    toastTiming.set(id, { duration, remaining: duration, startedAt: Date.now() });
+    clearToastTimer(id);
+    if (!isToastHeld(id)) scheduleToastTimer(id, duration);
+  }
+
+  function pauseToast(id: number): void {
+    const timer = toastTimers.get(id);
+    const timing = toastTiming.get(id);
+    if (timer === undefined || !timing) return;
+    clearTimeout(timer);
+    toastTimers.delete(id);
+    timing.remaining = Math.max(0, timing.remaining - (Date.now() - timing.startedAt));
+  }
+
+  function resumeToast(id: number): void {
+    if (isToastHeld(id)) return;
+    const timing = toastTiming.get(id);
+    if (!timing || toastTimers.has(id)) return;
+    scheduleToastTimer(id, timing.remaining);
+  }
+
+  function handleToastPointerEnter(id: number): void {
+    toastHovered.add(id);
+    pauseToast(id);
+  }
+
+  function handleToastPointerLeave(id: number): void {
+    toastHovered.delete(id);
+    resumeToast(id);
+  }
+
+  function handleToastFocusIn(id: number): void {
+    toastFocused.add(id);
+    pauseToast(id);
+  }
+
+  function handleToastFocusOut(id: number, event: FocusEvent): void {
+    const current = event.currentTarget as HTMLElement | null;
+    const next = event.relatedTarget as Node | null;
+    if (current && next && current.contains(next)) return;
+    toastFocused.delete(id);
+    resumeToast(id);
+  }
+
   function addToast(tone: ToastItem['tone'], message: string): void {
+    const existing = toasts.find((toast) => toast.message === message);
+    if (existing) {
+      if (existing.tone !== tone) {
+        toasts = toasts.map((toast) =>
+          toast.id === existing.id ? { ...toast, tone } : toast,
+        );
+      }
+      toastAnnouncement = message;
+      armToast(existing.id, tone);
+      return;
+    }
     toastSeq += 1;
+    const id = toastSeq;
     toastAnnouncement = message;
-    toasts = [...toasts, { id: toastSeq, tone, message }];
+    toasts = [...toasts, { id, tone, message }];
+    armToast(id, tone);
   }
 
   function dismissToast(id: number): void {
+    clearToastTimer(id);
+    toastTiming.delete(id);
+    toastHovered.delete(id);
+    toastFocused.delete(id);
     const remaining = toasts.filter((toast) => toast.id !== id);
     toasts = remaining;
-    if (remaining.length === 0) toastAnnouncement = '';
+    toastAnnouncement = remaining.at(-1)?.message ?? '';
   }
 
   function toggleTheme(): void {
@@ -274,6 +437,11 @@
     draft = next;
   }
 
+  function selectTab(tab: SectionTab): void {
+    if (!connected) return;
+    activeTab = tab;
+  }
+
   async function startVirtual(): Promise<void> {
     if (busy) return;
     await sessionStore.startVirtual();
@@ -289,26 +457,95 @@
     await sessionStore.refresh();
   }
 
-  async function disconnect(): Promise<void> {
+  function requestRefresh(): void {
+    if (!snapshot || busy) return;
+    if (dirty) {
+      refreshConfirmOpen = true;
+      return;
+    }
+    void refreshRead();
+  }
+
+  function confirmRefresh(): void {
+    refreshConfirmOpen = false;
+    void refreshRead();
+  }
+
+  async function doDisconnect(): Promise<void> {
     if (busy || !snapshot) return;
-    mappingSlot = null;
-    selectedSlot = null;
+    suppressDisconnectNotice = true;
+    selectedSlot = 0;
+    selectedStage = 0;
+    activeTab = 'performance';
     await sessionStore.disconnect();
   }
 
+  function requestDisconnect(): void {
+    if (busy || !snapshot) return;
+    if (dirty) {
+      disconnectConfirmOpen = true;
+      return;
+    }
+    void doDisconnect();
+  }
+
+  function confirmDisconnect(): void {
+    disconnectConfirmOpen = false;
+    void doDisconnect();
+  }
+
   function revertDraft(): void {
-    if (decoded) draft = draftFromDecoded(decoded);
+    const baseline = diffBase;
+    if (!baseline) return;
+    const next = draftFromDecoded(baseline);
+    draft = next;
+    selectedStage = next.activeStageIndex;
   }
 
-  function openMapping(slot: number): void {
-    selectedSlot = slot;
-    mappingSlot = slot;
+  function captureBaseline(nextDraft: DriverDraft): DecodedConfig | null {
+    if (!decoded) return null;
+    try {
+      return encodeConfigPatch(decoded.raw, buildProfilePatchFromDraft(nextDraft)).decoded;
+    } catch {
+      return diffBase;
+    }
   }
 
-  function handleMappingApply(action: Parameters<typeof applyActionToSlot>[2]): void {
-    if (mappingSlot === null || !draft) return;
-    draft = applyActionToSlot(draft, mappingSlot, action);
-    mappingSlot = null;
+  function requestRevertToDevice(): void {
+    if (!decoded) return;
+    if (dirty) {
+      revertConfirmOpen = true;
+      return;
+    }
+    revertToDeviceValues();
+  }
+
+  function revertToDeviceValues(): void {
+    if (!decoded) return;
+    const next = draftFromDecoded(decoded);
+    draft = next;
+    if (readOnlyFallback) readOnlyBaseline = decoded;
+    selectedStage = next.activeStageIndex;
+    addToast('info', t('app.toast.revertedDevice'));
+  }
+
+  function confirmRevertToDevice(): void {
+    revertConfirmOpen = false;
+    revertToDeviceValues();
+  }
+
+  function requestDiscardChanges(): void {
+    if (!draft || !decoded) return;
+    if (!dirty) {
+      revertDraft();
+      return;
+    }
+    cancelConfirmOpen = true;
+  }
+
+  function confirmDiscardChanges(): void {
+    cancelConfirmOpen = false;
+    revertDraft();
   }
 
   function handleLeftHandedToggle(checked: boolean): void {
@@ -323,7 +560,7 @@
   }
 
   async function handleApply(): Promise<void> {
-    if (!draft || !decoded || !mirror || !snapshot || applyInFlight) return;
+    if (!canApply || !draft || !decoded || !mirror || !snapshot) return;
     const built = buildPatchFromDraft(decoded, draft);
     if (built.changes.length === 0) return;
     const sessionBefore = sessionStore.activeSession;
@@ -336,25 +573,26 @@
         conflictPolicy: 'reject',
       });
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 적용 결과를 반영하지 않았어요.');
+        addToast('warn', t('app.toast.sessionChangedApplyResult'));
         return;
       }
       if (result.outcome === 'no-op') {
-        addToast('info', '바꾼 내용이 없어 적용하지 않았어요.');
+        addToast('info', t('app.toast.noChanges'));
       } else if (result.outcome === 'verified') {
-        addToast('ok', '마우스에 설정을 적용했어요.');
+        addToast('ok', t('app.toast.applied'));
       } else {
         const parts: string[] = [];
-        if (result.requestedFieldDiffs.length > 0) parts.push(`요청한 항목 ${result.requestedFieldDiffs.length}개`);
-        if (result.preservedAreaDiffs.length > 0) parts.push(`보존 영역 ${result.preservedAreaDiffs.length}개`);
-        addToast(
-          'danger',
-          `적용 후 값이 일부 달라요 (${parts.join(' · ')}). 마우스에서 다시 읽어 확인해 주세요.`,
-        );
+        if (result.requestedFieldDiffs.length > 0) {
+          parts.push(t('app.diffRequested', { count: result.requestedFieldDiffs.length }));
+        }
+        if (result.preservedAreaDiffs.length > 0) {
+          parts.push(t('app.diffPreserved', { count: result.preservedAreaDiffs.length }));
+        }
+        addToast('danger', t('app.toast.applyDiff', { parts: parts.join(' · ') }));
       }
     } catch (error) {
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 적용을 멈췄어요.');
+        addToast('warn', t('app.toast.sessionChangedApplyStopped'));
         return;
       }
       if (isYolkError(error) && error.code === 'CONFLICT') {
@@ -380,8 +618,11 @@
 
   function conflictRefresh(): void {
     conflictState = null;
-    if (decoded) draft = draftFromDecoded(decoded);
-    addToast('info', '마우스 설정을 새로 불러왔어요.');
+    if (decoded) {
+      draft = draftFromDecoded(decoded);
+      selectedStage = draft.activeStageIndex;
+    }
+    addToast('info', t('app.toast.refreshed'));
   }
 
   async function conflictOverwrite(): Promise<void> {
@@ -398,18 +639,16 @@
         expectedFreshSha256: current.freshSha256,
       });
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 적용 결과를 반영하지 않았어요.');
+        addToast('warn', t('app.toast.sessionChangedApplyResult'));
         return;
       }
       addToast(
         result.outcome === 'verified' ? 'ok' : 'warn',
-        result.outcome === 'verified'
-          ? '내 편집 내용으로 마우스에 적용했어요.'
-          : '적용 후 값이 일부 달라요. 마우스에서 다시 읽어 확인해 주세요.',
+        result.outcome === 'verified' ? t('app.toast.overwritten') : t('app.toast.verifyMismatch'),
       );
     } catch (error) {
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 적용을 멈췄어요.');
+        addToast('warn', t('app.toast.sessionChangedApplyStopped'));
         return;
       }
       if (isYolkError(error) && error.code === 'CONFLICT') {
@@ -433,16 +672,21 @@
     }
   }
 
+  function requestFactoryReset(): void {
+    if (source !== 'mock' || capabilities?.factoryResetEnabled !== true) return;
+    factoryOpen = true;
+  }
+
   async function confirmFactoryReset(): Promise<void> {
     factoryOpen = false;
-    if (applyInFlight) return;
+    if (source !== 'mock' || capabilities?.factoryResetEnabled !== true || applyInFlight) return;
     const sessionBefore = sessionStore.activeSession;
     const generationBefore = viewState.session?.generation ?? -1;
     applyInFlight = true;
     try {
       const result = await sessionStore.factoryReset();
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 초기화 결과를 반영하지 않았어요.');
+        addToast('warn', t('app.toast.sessionChangedReset'));
         return;
       }
       const notice = factoryResetOutcomeNotice(result);
@@ -462,7 +706,7 @@
   async function confirmRestore(): Promise<void> {
     const current = restoreConfirm;
     restoreConfirm = null;
-    if (!current || applyInFlight) return;
+    if (!current || !canApply) return;
     const sessionBefore = sessionStore.activeSession;
     const generationBefore = viewState.session?.generation ?? -1;
     applyInFlight = true;
@@ -471,14 +715,14 @@
         allowPreservedDiff: current.mode === 'preserved',
       });
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 복원 결과를 반영하지 않았어요.');
+        addToast('warn', t('app.toast.sessionChangedRestore'));
         return;
       }
       const notice = restoreOutcomeNotice(result);
       addToast(notice.tone, notice.message);
     } catch (error) {
       if (!sameSession(sessionBefore, generationBefore)) {
-        addToast('warn', '연결이 바뀌어 복원을 멈췄어요.');
+        addToast('warn', t('app.toast.sessionChangedRestoreStopped'));
         return;
       }
       if (
@@ -499,40 +743,94 @@
     }
   }
 
+  function openPresets(): void {
+    profileOpen = true;
+  }
+
+  function closePresets(): void {
+    profileOpen = false;
+  }
+
   function saveProfile(name: string): string | null {
-    if (!draft) return '연결된 초안이 없어요.';
+    if (!draft) return t('app.noDraft');
     let profile: MouseProfileV1;
     try {
       profile = createMouseProfile(name, buildProfilePatchFromDraft(draft));
     } catch (error) {
       return applyErrorToastMessage(error);
     }
+    if (decoded) {
+      // Preview/profile saves must be loadable against the device frame before they are recorded.
+      try {
+        encodeConfigPatch(decoded.raw, profile.patch);
+      } catch (error) {
+        return t('app.profileIncompatible', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     const next = [...profiles, profile];
     const write = writeProfileList(next);
-    if (!write.ok) return write.error ?? '프로필을 저장하지 못했어요.';
+    if (!write.ok) return write.error ?? t('app.savePresetFailed');
     profiles = next;
-    addToast('ok', `‘${name}’ 프로필을 저장했어요.`);
+    if (readOnlyFallback && draft) {
+      readOnlyBaseline = captureBaseline(draft);
+    }
+    addToast('ok', t('app.presetSaved', { name }));
     return null;
   }
 
-  function loadProfile(profile: MouseProfileV1): void {
+  function loadProfileNow(profile: MouseProfileV1): void {
     if (!decoded) return;
     try {
-      draft = applyPatchToDraft(decoded, profile.patch);
-      addToast('info', `‘${profile.name}’ 프로필을 초안에 불러왔어요. 아직 마우스에는 쓰지 않았어요.`);
+      const next = applyPatchToDraft(decoded, profile.patch);
+      draft = next;
+      if (readOnlyFallback) {
+        readOnlyBaseline = captureBaseline(next);
+      }
+      selectedStage = next.activeStageIndex;
+      closePresets();
+      addToast('info', t('app.presetLoaded', { name: profile.name }));
     } catch (error) {
       addToast('danger', applyErrorToastMessage(error));
     }
   }
 
+  function requestLoadProfile(profile: MouseProfileV1): void {
+    if (!decoded) return;
+    if (dirty) {
+      pendingProfileLoad = profile;
+      return;
+    }
+    loadProfileNow(profile);
+  }
+
+  function confirmLoadProfile(): void {
+    const profile = pendingProfileLoad;
+    pendingProfileLoad = null;
+    if (profile) loadProfileNow(profile);
+  }
+
   function deleteProfile(index: number): void {
+    if (index < 0 || index >= profiles.length) return;
     const next = removeProfileAt(profiles, index);
     const write = writeProfileList(next);
     if (!write.ok) {
-      addToast('danger', write.error ?? '프로필을 삭제하지 못했어요.');
+      addToast('danger', write.error ?? t('app.presetDeleteFailed'));
       return;
     }
     profiles = [...next];
+  }
+
+  function requestDeleteProfile(index: number): void {
+    if (index < 0 || index >= profiles.length) return;
+    pendingDeleteIndex = index;
+  }
+
+  function confirmDeleteProfile(): void {
+    const index = pendingDeleteIndex;
+    pendingDeleteIndex = null;
+    if (index !== null) deleteProfile(index);
   }
 
   function importProfile(text: string, fileName: string): string | null {
@@ -544,9 +842,9 @@
     }
     const next = [...profiles, profile];
     const write = writeProfileList(next);
-    if (!write.ok) return write.error ?? '프로필을 저장하지 못했어요.';
+    if (!write.ok) return write.error ?? t('app.savePresetFailed');
     profiles = next;
-    addToast('ok', `${fileName}에서 ‘${profile.name}’ 프로필을 가져왔어요.`);
+    addToast('ok', t('app.presetImported', { file: fileName, name: profile.name }));
     return null;
   }
 
@@ -560,7 +858,9 @@
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (error) {
-      addToast('danger', `파일을 만들지 못했어요: ${error instanceof Error ? error.message : String(error)}`);
+      addToast('danger', t('app.fileCreateFailed', {
+        message: error instanceof Error ? error.message : String(error),
+      }));
     }
   }
 
@@ -577,76 +877,87 @@
   }
 
   const restoreTitle = $derived(
-    restoreConfirm?.mode === 'preserved' ? '보존 영역이 다른 백업이에요' : '원본 백업을 복원할까요?',
+    restoreConfirm?.mode === 'preserved' ? t('app.restorePreservedTitle') : t('app.restoreTitle'),
   );
   const restoreDescription = $derived.by(() => {
     if (!restoreConfirm) return '';
     const backup = restoreConfirm.backup;
     const fw = backup.firmwareVersion || formatRawFirmwareVersion(backup.firmwareRaw);
     if (restoreConfirm.mode === 'preserved') {
-      return `백업과 마우스의 보존 영역 ${restoreConfirm.offsets.length}곳이 달라요(오프셋 ${restoreConfirm.offsets.join(', ')}). 이대로 복원하면 지금 마우스의 보존 값도 백업 값으로 바뀌어요. 계속할까요?`;
+      return t('app.restorePreservedDesc', {
+        count: restoreConfirm.offsets.length,
+        offsets: restoreConfirm.offsets.join(', '),
+      });
     }
-    return `저장된 ${fw} 원본 백업을 마우스에 복원해요. 현재 마우스 설정은 이 백업으로 바뀝니다.`;
+    return t('app.restoreDesc', { fw });
   });
   const restoreConfirmLabel = $derived(
-    restoreConfirm?.mode === 'preserved' ? '그대로 복원' : '백업 복원',
+    restoreConfirm?.mode === 'preserved' ? t('app.restorePreservedConfirm') : t('app.restoreConfirm'),
+  );
+  const pendingDeleteName = $derived(
+    pendingDeleteIndex !== null ? (profiles[pendingDeleteIndex]?.name ?? '') : '',
   );
 </script>
 
-<div class="ssu-shell ny-material--ground" data-material={solid ? 'solid' : undefined}>
+<div class="ssu-shell" data-material={solid ? 'solid' : undefined}>
   <AppHeader
     state={viewState}
     {theme}
     {solid}
+    {activeTab}
+    {connected}
+    dirtyCount={dirty ? dirtyCount : 0}
+    changeSummary={lines.join(' · ')}
+    onSelectTab={selectTab}
     onToggleTheme={toggleTheme}
-    onStartVirtual={startVirtual}
-    onConnectReal={connectReal}
-    onRefresh={refreshRead}
-    onDisconnect={disconnect}
-    onOpenProfiles={() => (profileOpen = true)}
+    onRefresh={requestRefresh}
+    onDisconnect={requestDisconnect}
+    onOpenPresets={openPresets}
     onOpenDiagnostics={() => (diagnosticsOpen = true)}
     onToggleSolid={toggleSolid}
-    onRequestFactoryReset={() => (factoryOpen = true)}
+    onRequestFactoryReset={requestFactoryReset}
+    onDiscardChanges={requestDiscardChanges}
+    canRevertToDevice={connected && readOnlyFallback && deviceDiffers}
+    onRevertToDevice={requestRevertToDevice}
+    {canApply}
+    {applyInFlight}
+    onApply={handleApply}
   />
 
-  <main class="ssu-main" class:ssu-main--dirty={connected && dirty}>
-    {#if !connected || !snapshot || !mirror || !decoded || !draft}
-      <LandingPanel
-        webHidSupported={viewState.webHidSupported}
-        phase={viewState.phase}
-        error={viewState.error}
-        pending={pendingView}
-        onConnectReal={connectReal}
-        onStartVirtual={startVirtual}
-      />
-    {:else}
+  <main class="ssu-main" class:ssu-main--connected={connected}>
+    {#if connected && snapshot && mirror && decoded && draft}
       <div class="ssu-driver-grid">
-        <MouseDiagram
-          {draft}
-          selectedSlot={selectedSlot}
+        <MouseStage
+          connected={true}
+          {activeTab}
+          draft={draft}
+          base={decoded}
+          {selectedSlot}
           {leftHanded}
-          onSelectButton={(slot) => (selectedSlot = slot)}
-          onOpenMapping={openMapping}
+          phase={viewState.phase}
+          webHidSupported={viewState.webHidSupported}
+          {busy}
+          stale={mirror.stale}
+          liveState={snapshot.liveState}
+          onConnectReal={connectReal}
+          onSelectSlot={(slot) => (selectedSlot = slot)}
           onToggleLeftHanded={handleLeftHandedToggle}
         />
 
-        <div class="ssu-workspace-main ny-stack">
+        <div class="ssu-workspace">
           {#if snapshot.commitUnknown}
             <div class="ny-alert ny-alert--warn" role="alert">
               <div class="ny-stack ssu-stack-tight">
-                <strong>마지막 적용 결과를 확인하지 못했어요</strong>
-                <p>
-                  마우스 상태가 바뀌었을 수 있어요. 설정을 더 바꾸기 전에 마우스에서 다시 읽어 실제 값을 확인해
-                  주세요.
-                </p>
+                <strong>{t('app.commitUnknownTitle')}</strong>
+                <p>{t('app.commitUnknownBody')}</p>
                 <div class="ny-actions">
                   <button
                     class="ny-button ny-button--secondary ny-button--sm"
                     type="button"
-                    onclick={refreshRead}
+                    onclick={requestRefresh}
                     disabled={busy}
                   >
-                    마우스에서 다시 읽기
+                    {t('app.reReadMouse')}
                   </button>
                 </div>
               </div>
@@ -656,18 +967,16 @@
           {#if mirror.stale}
             <div class="ny-alert ny-alert--warn">
               <div class="ny-stack ssu-stack-tight">
-                <strong>실시간 이벤트가 도착했어요</strong>
-                <p>
-                  마지막으로 읽은 설정이 실제 마우스 상태와 다를 수 있어요. 다시 읽어 최신 값으로 맞춰 주세요.
-                </p>
+                <strong>{t('app.staleTitle')}</strong>
+                <p>{t('app.staleBody')}</p>
                 <div class="ny-actions">
                   <button
                     class="ny-button ny-button--secondary ny-button--sm"
                     type="button"
-                    onclick={refreshRead}
+                    onclick={requestRefresh}
                     disabled={busy}
                   >
-                    다시 읽기
+                    {t('app.reRead')}
                   </button>
                 </div>
               </div>
@@ -675,64 +984,91 @@
           {/if}
 
           <DriverSettings
-            {draft}
-            base={decoded}
-            readOnlyPreview={readOnlyPreview}
+            draft={draft}
+            base={diffBase}
+            {activeTab}
+            {selectedStage}
+            {selectedSlot}
+            devicePollingHz={decoded.pollingHz}
+            onSelectStage={(index) => (selectedStage = index)}
             onUpdate={updateDraft}
+          />
+        </div>
+      </div>
+    {:else}
+      <div class="ssu-driver-grid ssu-driver-grid--idle">
+        <MouseStage
+          connected={false}
+          activeTab="performance"
+          draft={null}
+          base={null}
+          selectedSlot={0}
+          leftHanded={false}
+          phase={viewState.phase}
+          webHidSupported={viewState.webHidSupported}
+          {busy}
+          onConnectReal={connectReal}
+          onSelectSlot={() => {}}
+          onToggleLeftHanded={() => {}}
+        />
+
+        <div class="ssu-workspace">
+          {#if !viewState.webHidSupported || pendingView || viewState.error || disconnectNotice}
+            <div class="ssu-idle-notices">
+              {#if disconnectNotice}
+                <div class="ny-alert ny-alert--warn" role="status">
+                  <CircleAlert class="ny-icon" aria-hidden="true" />
+                  <div>
+                    <strong>{t('app.disconnectedTitle')}</strong>
+                    <p>{disconnectNotice}</p>
+                  </div>
+                </div>
+              {/if}
+              {#if !viewState.webHidSupported}
+                <div class="ny-alert ny-alert--warn">
+                  <CircleAlert class="ny-icon" aria-hidden="true" />
+                  <div>
+                    <strong>{t('app.webhidUnsupportedTitle')}</strong>
+                    <p>{t('app.webhidUnsupportedBody')}</p>
+                  </div>
+                </div>
+              {/if}
+              {#if pendingView}
+                <div class="ny-alert ny-alert--warn" role="status">
+                  <CircleAlert class="ny-icon" aria-hidden="true" />
+                  <div>
+                    <strong>{t('app.pendingTitle')}</strong>
+                    <p>{t('app.pendingBody')}</p>
+                  </div>
+                </div>
+              {/if}
+              {#if viewState.error}
+                <div class="ny-alert ny-alert--danger" role="alert">
+                  <CircleAlert class="ny-icon" aria-hidden="true" />
+                  <div>
+                    <strong>{errorTitleKo(viewState.error.code)}</strong>
+                    <p>{errorHintKo(viewState.error.code)}</p>
+                    <p class="ssu-mono">{viewState.error.message} ({viewState.error.code})</p>
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
+          <DriverSettings
+            draft={null}
+            base={null}
+            activeTab="performance"
+            selectedStage={0}
+            selectedSlot={0}
+            devicePollingHz={0}
+            onSelectStage={() => {}}
+            onUpdate={() => {}}
           />
         </div>
       </div>
     {/if}
   </main>
 
-  {#if connected && draft && dirty}
-    <div class="ssu-apply-bar" role="region" aria-label="적용할 변경 사항">
-      <div class="ssu-apply-bar__inner">
-        <div class="ssu-apply-bar__summary">
-          <strong class="ny-card-title">변경된 항목 {dirtyInfo.changes.length}개</strong>
-          <span class="ny-caption">{lines.join(' · ')}</span>
-        </div>
-        <div class="ssu-apply-bar__actions">
-          {#if applyBlockHint}
-            <span class="ny-field__hint">{applyBlockHint}</span>
-          {/if}
-          <div class="ny-actions">
-            <button
-              class="ny-button ny-button--secondary"
-              type="button"
-              onclick={revertDraft}
-              disabled={applyInFlight}
-            >
-              되돌리기
-            </button>
-            <button
-              class="ny-button"
-              type="button"
-              onclick={handleApply}
-              disabled={!canApply}
-              aria-busy={applyInFlight}
-            >
-              <span class="ny-button__label">마우스에 적용</span>
-              {#if applyInFlight}
-                <span class="ny-spinner" aria-hidden="true"></span>
-                <span class="ny-visually-hidden">적용하는 중</span>
-              {/if}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  {/if}
-
-  <ButtonMappingSheet
-    open={mappingSlot !== null}
-    slot={mappingSlot}
-    slotLabel={mappingSlot !== null ? buttonSlotShortLabelKo(mappingSlot) : ''}
-    currentAction={mappingButton?.action ?? null}
-    onlyLeftClickSlot={mappingOnlyLeftClick}
-    onApply={handleMappingApply}
-    onClose={() => (mappingSlot = null)}
-  />
 
   <ProfileBackupSheet
     open={profileOpen}
@@ -740,10 +1076,11 @@
     {backups}
     {storageError}
     sessionReady={connected && decoded !== null}
-    onClose={() => (profileOpen = false)}
+    canRestore={connected && writeEnabled && !busy && !(snapshot?.commitUnknown ?? false)}
+    onClose={closePresets}
     onSaveProfile={saveProfile}
-    onLoadProfile={loadProfile}
-    onDeleteProfile={deleteProfile}
+    onLoadProfile={requestLoadProfile}
+    onDeleteProfile={requestDeleteProfile}
     onExportProfile={exportProfile}
     onImportProfile={importProfile}
     onDownloadBackup={downloadBackup}
@@ -759,17 +1096,17 @@
     {snapshotStore}
     {mirror}
     {decoded}
-    onRefresh={refreshRead}
-    onDisconnect={disconnect}
+    onRefresh={requestRefresh}
+    onDisconnect={requestDisconnect}
     onClose={() => (diagnosticsOpen = false)}
   />
 
   {#if factoryOpen}
     <ConfirmDialog
       open={true}
-      title="공장 초기화할까요?"
-      description="마우스 설정을 공장 초기 상태로 되돌려요. 브라우저에 저장된 프로필과 백업은 그대로 남아요."
-      confirmLabel="공장 초기화"
+      title={t('app.factoryTitle')}
+      description={t('app.factoryDesc')}
+      confirmLabel={t('app.factoryConfirm')}
       danger={true}
       onConfirm={confirmFactoryReset}
       onCancel={() => (factoryOpen = false)}
@@ -798,6 +1135,86 @@
     />
   {/if}
 
+  {#if cancelConfirmOpen}
+    <ConfirmDialog
+      open={true}
+      title={t('app.cancelChangesTitle')}
+      description={readOnlyFallback
+        ? t('app.cancelChangesDescReadOnly', { count: dirtyCount })
+        : t('app.cancelChangesDesc', { count: dirtyCount })}
+      confirmLabel={t('app.cancelChangesConfirm')}
+      cancelLabel={t('app.continueEditing')}
+      danger={true}
+      onConfirm={confirmDiscardChanges}
+      onCancel={() => (cancelConfirmOpen = false)}
+    />
+  {/if}
+
+  {#if disconnectConfirmOpen}
+    <ConfirmDialog
+      open={true}
+      title={t('app.disconnectTitle')}
+      description={t('app.disconnectDesc', { count: dirtyCount })}
+      confirmLabel={t('app.disconnectConfirm')}
+      cancelLabel={t('common.cancel')}
+      danger={true}
+      onConfirm={confirmDisconnect}
+      onCancel={() => (disconnectConfirmOpen = false)}
+    />
+  {/if}
+
+  {#if pendingProfileLoad}
+    <ConfirmDialog
+      open={true}
+      title={t('app.overwriteTitle')}
+      description={t('app.overwriteDesc', { name: pendingProfileLoad.name, count: dirtyCount })}
+      confirmLabel={t('app.loadConfirm')}
+      cancelLabel={t('common.cancel')}
+      danger={true}
+      onConfirm={confirmLoadProfile}
+      onCancel={() => (pendingProfileLoad = null)}
+    />
+  {/if}
+
+  {#if pendingDeleteIndex !== null}
+    <ConfirmDialog
+      open={true}
+      title={t('app.deletePresetTitle')}
+      description={t('app.deletePresetDesc', { name: pendingDeleteName })}
+      confirmLabel={t('app.deleteConfirm')}
+      cancelLabel={t('common.cancel')}
+      danger={true}
+      onConfirm={confirmDeleteProfile}
+      onCancel={() => (pendingDeleteIndex = null)}
+    />
+  {/if}
+
+  {#if refreshConfirmOpen}
+    <ConfirmDialog
+      open={true}
+      title={t('app.refreshTitle')}
+      description={t('app.refreshDesc', { count: dirtyCount })}
+      confirmLabel={t('app.refreshConfirm')}
+      cancelLabel={t('common.cancel')}
+      danger={true}
+      onConfirm={confirmRefresh}
+      onCancel={() => (refreshConfirmOpen = false)}
+    />
+  {/if}
+
+  {#if revertConfirmOpen}
+    <ConfirmDialog
+      open={true}
+      title={t('app.revertDeviceTitle')}
+      description={t('app.revertDeviceDesc', { count: dirtyCount })}
+      confirmLabel={t('app.revertDeviceConfirm')}
+      cancelLabel={t('common.cancel')}
+      danger={true}
+      onConfirm={confirmRevertToDevice}
+      onCancel={() => (revertConfirmOpen = false)}
+    />
+  {/if}
+
   <div
     class="ny-visually-hidden"
     role="status"
@@ -806,15 +1223,23 @@
   >{toastAnnouncement}</div>
   <div class="ny-toast-region">
     {#each toasts as toast (toast.id)}
-      <div class="ny-toast ssu-toast ssu-toast--{toast.tone}">
-        <span>{toast.message}</span>
+      <div
+        class="ny-toast"
+        role="group"
+        data-tone={toast.tone}
+        onpointerenter={() => handleToastPointerEnter(toast.id)}
+        onpointerleave={() => handleToastPointerLeave(toast.id)}
+        onfocusin={() => handleToastFocusIn(toast.id)}
+        onfocusout={(event) => handleToastFocusOut(toast.id, event)}
+      >
+        <div>{toast.message}</div>
         <button
           class="ny-button ny-button--icon"
           type="button"
-          aria-label="알림 닫기"
+          aria-label={t('app.dismissToast')}
           onclick={() => dismissToast(toast.id)}
         >
-          <X class="ny-icon" aria-hidden="true" />
+          <X class="ny-icon ny-icon--lg" aria-hidden="true" />
         </button>
       </div>
     {/each}

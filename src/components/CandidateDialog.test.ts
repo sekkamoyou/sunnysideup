@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi, beforeEach } from 'vitest';
+import { setLocale } from '../lib/i18n.js';
 import { flushSync, mount, unmount } from 'svelte';
 import type { SnapshotCandidate } from '../lib/snapshot-import.js';
 import CandidateDialog from './CandidateDialog.svelte';
@@ -23,6 +24,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  setLocale(null);
   document.body.innerHTML = '';
 });
 
@@ -60,6 +62,10 @@ async function renderDialog(overrides: { onSelect?: (candidate: SnapshotCandidat
   flushSync();
   return { component, candidates, onSelect, onCancel };
 }
+
+beforeEach(() => {
+  setLocale('ko');
+});
 
 describe('CandidateDialog — multi-candidate selection', () => {
   it('clicking 취소 calls onCancel and closes the dialog (never leaves parent pending)', async () => {

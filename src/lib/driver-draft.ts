@@ -20,6 +20,7 @@ import {
   type EditableButtonAction,
 } from 'libyolk';
 import { buttonSlotShortLabelKo, decodedButtonActionLabelKo } from './format.js';
+import { formatNumber, t } from './i18n.js';
 
 export interface CpiStageDraft {
   xySplit: boolean;
@@ -164,6 +165,21 @@ export function applyLeftHandedToggle(
   enableLeftHanded: boolean,
 ): { readonly draft: DriverDraft; readonly warnings: readonly string[] } {
   const slots = draftButtonSlotsForLeftHanded(draft, base);
+  const warnings: string[] = [];
+  const slot0 = slots.find((slot) => slot.slot === 0);
+  const slot1 = slots.find((slot) => slot.slot === 1);
+  if (!slot0 || !slot1) {
+    warnings.push(t('leftHanded.noSlots'));
+  } else {
+    const slot0IsLeft = isExactLeftClick(slot0.actionBytes);
+    const slot1IsLeft = isExactLeftClick(slot1.actionBytes);
+    if (slot0IsLeft !== slot1IsLeft) {
+      const nonPrimary = slot0IsLeft ? slot1 : slot0;
+      if (nonPrimary.actionDetail.type === 'raw') {
+        warnings.push(t('leftHanded.rawReplaced', { slot: nonPrimary.slot }));
+      }
+    }
+  }
   const result = buildLeftHandedPatch({ buttonSlots: slots }, enableLeftHanded);
   const next = cloneDraft(draft);
   const buttonsPatch = result.patch.buttons;
@@ -175,10 +191,10 @@ export function applyLeftHandedToggle(
     });
     return {
       draft: { ...next, buttons: nextButtons },
-      warnings: result.warnings,
+      warnings,
     };
   }
-  return { draft: next, warnings: result.warnings };
+  return { draft: next, warnings };
 }
 
 export function applyActionToSlot(
@@ -211,60 +227,63 @@ export function buildPatchFromDraft(base: DecodedConfig, draft: DriverDraft): Bu
     patch.pollingHz = draft.pollingHz;
     changes.push({
       id: 'pollingHz',
-      label: `폴링레이트 ${base.pollingHz.toLocaleString('ko-KR')} → ${draft.pollingHz.toLocaleString('ko-KR')} Hz`,
+      label: t('draft.pollingLabel', {
+        from: formatNumber(base.pollingHz),
+        to: formatNumber(draft.pollingHz),
+      }),
     });
   }
   if (draft.slamclick !== base.slamclick) {
     patch.slamclick = draft.slamclick;
-    changes.push({ id: 'slamclick', label: '슬램클릭 필터' });
+    changes.push({ id: 'slamclick', label: t('draft.slamclick') });
   }
   if (draft.motionJitter !== base.motionJitter) {
     patch.motionJitter = draft.motionJitter;
-    changes.push({ id: 'motionJitter', label: '모션 지터 필터' });
+    changes.push({ id: 'motionJitter', label: t('draft.motionJitter') });
   }
   if (draft.liftOffLedDisableOnLift !== base.liftOffLed.disableOnLift) {
     patch.liftOffLedDisableOnLift = draft.liftOffLedDisableOnLift;
-    changes.push({ id: 'liftOffLed', label: '리프트오프 시 LED 끄기' });
+    changes.push({ id: 'liftOffLed', label: t('draft.liftOffLed') });
   }
   if (draft.glassMode !== base.glassMode) {
     patch.glassMode = draft.glassMode;
-    changes.push({ id: 'glassMode', label: '글래스 모드' });
+    changes.push({ id: 'glassMode', label: t('draft.glassMode') });
   }
   if (draft.lodIndex !== base.lodIndex) {
     patch.lodIndex = draft.lodIndex;
-    changes.push({ id: 'lodIndex', label: '리프트오프 거리' });
+    changes.push({ id: 'lodIndex', label: t('draft.lodIndex') });
   }
   if (draft.angleSnapping !== base.angleSnapping) {
     patch.angleSnapping = draft.angleSnapping;
-    changes.push({ id: 'angleSnapping', label: '앵글 스냅핑' });
+    changes.push({ id: 'angleSnapping', label: t('draft.angleSnapping') });
   }
   if (draft.smoothingBits !== base.smoothingBits) {
     patch.smoothing = SMOOTHING_MODES[draft.smoothingBits]!;
-    changes.push({ id: 'smoothing', label: '스무딩' });
+    changes.push({ id: 'smoothing', label: t('draft.smoothing') });
   }
   if (draft.cpiDownshiftBits !== base.cpiDownshiftBits) {
     patch.cpiDownshift = CPI_DOWNSHIFT_MODES[draft.cpiDownshiftBits]!;
-    changes.push({ id: 'cpiDownshift', label: 'CPI 다운시프트' });
+    changes.push({ id: 'cpiDownshift', label: t('draft.cpiDownshift') });
   }
   if (draft.motionSync !== base.motionSync) {
     patch.motionSync = draft.motionSync;
-    changes.push({ id: 'motionSync', label: '모션 싱크' });
+    changes.push({ id: 'motionSync', label: t('draft.motionSync') });
   }
   if (draft.cpiStageCount !== base.cpiStageCount) {
     patch.cpiStageCount = draft.cpiStageCount;
-    changes.push({ id: 'cpiStageCount', label: '활성 CPI 단계 수' });
+    changes.push({ id: 'cpiStageCount', label: t('draft.cpiStageCount') });
   }
   if (draft.activeStageIndex !== base.activeStageIndex) {
     patch.activeStageIndex = draft.activeStageIndex;
-    changes.push({ id: 'activeStageIndex', label: '활성 CPI 단계' });
+    changes.push({ id: 'activeStageIndex', label: t('draft.activeStageIndex') });
   }
   if (draft.angleTuning !== base.angleTuning) {
     patch.angleTuning = draft.angleTuning;
-    changes.push({ id: 'angleTuning', label: '센서 각도 보정' });
+    changes.push({ id: 'angleTuning', label: t('draft.angleTuning') });
   }
   if (draft.forceMaxSensorFps !== base.forceMaxSensorFps) {
     patch.forceMaxSensorFps = draft.forceMaxSensorFps;
-    changes.push({ id: 'forceMaxSensorFps', label: '최대 센서 FPS 유지' });
+    changes.push({ id: 'forceMaxSensorFps', label: t('draft.forceMaxSensorFps') });
   }
 
   const stagePatches: Array<{ xySplit?: boolean; x?: number; y?: number } | undefined> = [];
@@ -283,7 +302,7 @@ export function buildPatchFromDraft(base: DecodedConfig, draft: DriverDraft): Bu
     if (Object.keys(stagePatch).length > 0) {
       anyStage = true;
       stagePatches.push(stagePatch);
-      changes.push({ id: `cpiStage${index}`, label: `CPI ${index + 1}단계` });
+      changes.push({ id: `cpiStage${index}`, label: t('draft.cpiStage', { n: index + 1 }) });
     } else {
       stagePatches.push(undefined);
     }
@@ -308,24 +327,31 @@ export function buildPatchFromDraft(base: DecodedConfig, draft: DriverDraft): Bu
         slotPatch.action = button.action;
         changes.push({
           id: `button${button.slot}.action`,
-          label: `${button.name} 매핑 → ${decodedButtonActionLabelKo(button.action)}`,
+          label: t('draft.buttonAction', {
+            name: button.name,
+            action: decodedButtonActionLabelKo(button.action),
+          }),
         });
       }
     }
     if (button.slot <= 4) {
       const desiredControl = effectiveControlRaw(button);
-      if (desiredControl !== button.baseControlRaw) {
+      const baselineControlRaw = baseSlot.controlRaw ?? button.baseControlRaw;
+      if (desiredControl !== baselineControlRaw) {
         if (button.slot <= 1 && button.spdtMode !== 'off') {
           slotPatch.control = { kind: 'spdt', mode: button.spdtMode };
           changes.push({
             id: `button${button.slot}.control`,
-            label: `${button.name} 스위치 모드 → ${button.spdtMode === 'gx-safe' ? 'GX Safe' : 'GX Speed'}`,
+            label: t('draft.buttonSpdt', {
+              name: button.name,
+              mode: button.spdtMode === 'gx-safe' ? 'GX Safe' : 'GX Speed',
+            }),
           });
         } else {
           slotPatch.control = { kind: 'multiclick', value: desiredControl };
           changes.push({
             id: `button${button.slot}.control`,
-            label: `${button.name} 멀티클릭 ${desiredControl}`,
+            label: t('draft.buttonMulticlick', { name: button.name, value: desiredControl }),
           });
         }
       }
@@ -373,7 +399,7 @@ export function buildProfilePatchFromDraft(draft: DriverDraft): ConfigPatch {
     }
     buttons[button.slot] = slotPatch;
   }
-  return {
+  const patch: { -readonly [K in keyof ConfigPatch]: ConfigPatch[K] } = {
     pollingHz: draft.pollingHz,
     slamclick: draft.slamclick,
     motionJitter: draft.motionJitter,
@@ -391,6 +417,10 @@ export function buildProfilePatchFromDraft(draft: DriverDraft): ConfigPatch {
     angleTuning: draft.angleTuning,
     forceMaxSensorFps: draft.forceMaxSensorFps,
   };
+  // Glass Mode locks polling to whichever rate the connected device actually uses;
+  // omitting pollingHz keeps profiles portable across 4,000/8,000 Hz devices.
+  if (draft.glassMode) delete patch.pollingHz;
+  return patch as ConfigPatch;
 }
 
 /** True when this slot is the only physical slot carrying exact Left Click. */
@@ -399,4 +429,58 @@ export function isOnlyLeftClickSlot(draft: DriverDraft, slot: number): boolean {
     .filter((button) => button.slot <= 4)
     .filter((button) => isExactLeftClick(actionBytesOf(button.action)));
   return exactSlots.length === 1 && exactSlots[0]?.slot === slot;
+}
+
+export function isCpiSectionDirty(base: DecodedConfig, draft: DriverDraft): boolean {
+  if (draft.cpiStageCount !== base.cpiStageCount) return true;
+  if (draft.activeStageIndex !== base.activeStageIndex) return true;
+  return draft.stages.some((stage, index) => {
+    const original = base.cpiStages[index];
+    if (!original) return false;
+    return stage.xySplit !== original.xySplit || stage.x !== original.x || stage.y !== original.y;
+  });
+}
+
+export function isPollingSectionDirty(base: DecodedConfig, draft: DriverDraft): boolean {
+  return (
+    draft.pollingHz !== base.pollingHz ||
+    draft.liftOffLedDisableOnLift !== base.liftOffLed.disableOnLift
+  );
+}
+
+export function isSlotActionDirty(base: DecodedConfig, draft: DriverDraft, slot: number): boolean {
+  const draftButton = draft.buttons.find((button) => button.slot === slot);
+  const baseSlot = base.buttonSlots[slot];
+  if (!draftButton || !baseSlot) return false;
+  const next = actionBytesOf(draftButton.action, baseSlot.actionBytes);
+  return next.length !== baseSlot.actionBytes.length || next.some((byte, index) => byte !== baseSlot.actionBytes[index]);
+}
+
+export function revertCpiSection(base: DecodedConfig, draft: DriverDraft): DriverDraft {
+  const next = cloneDraft(draft);
+  next.cpiStageCount = base.cpiStageCount;
+  next.activeStageIndex = base.activeStageIndex;
+  next.stages = base.cpiStages.map((stage) => ({ xySplit: stage.xySplit, x: stage.x, y: stage.y }));
+  return next;
+}
+
+export function revertPollingSection(base: DecodedConfig, draft: DriverDraft): DriverDraft {
+  const next = cloneDraft(draft);
+  next.pollingHz = base.pollingHz;
+  next.liftOffLedDisableOnLift = base.liftOffLed.disableOnLift;
+  return next;
+}
+
+export function revertSlotAction(
+  base: DecodedConfig,
+  draft: DriverDraft,
+  slot: number,
+): DriverDraft {
+  const baseSlot = base.buttonSlots[slot];
+  if (!baseSlot) return draft;
+  const next = cloneDraft(draft);
+  next.buttons = next.buttons.map((button) =>
+    button.slot === slot ? { ...button, action: cloneAction(baseSlot.actionDetail) } : button,
+  );
+  return next;
 }

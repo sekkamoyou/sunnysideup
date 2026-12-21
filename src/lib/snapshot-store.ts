@@ -5,6 +5,7 @@
  * never alter the stored A/B snapshots.
  */
 import { decodeConfigFrame, type ButtonControl, type DecodedConfig } from 'libyolk';
+import { t } from './i18n.js';
 import { SNAPSHOT_CANONICAL_SIZE, type SnapshotFormat } from './snapshot-import.js';
 
 export type SnapshotSlot = 'A' | 'B';
@@ -92,7 +93,7 @@ export class SnapshotStore {
   setSnapshot(slot: SnapshotSlot, input: SnapshotRecordInput): SnapshotRecord {
     if (!(input.bytes instanceof Uint8Array) || input.bytes.length !== SNAPSHOT_CANONICAL_SIZE) {
       throw new Error(
-        `스냅샷은 ${SNAPSHOT_CANONICAL_SIZE}바이트 정규 프레임이어야 해요 (현재 ${input.bytes.length}바이트).`,
+        t('snapshot.wrongBytes', { expected: SNAPSHOT_CANONICAL_SIZE, actual: input.bytes.length }),
       );
     }
     const copy = input.bytes.slice();

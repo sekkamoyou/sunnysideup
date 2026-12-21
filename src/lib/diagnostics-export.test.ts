@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { setLocale } from './i18n.js';
 import { MouseSession, OP1_8K_V2_FW0111_FIXTURE, OP1_8K_V2_FW0111_SHA256 } from 'libyolk';
 import { createMockOp1Transport } from 'libyolk/mock';
 import { buildDiagnosticsBundle } from './diagnostics-export.js';
@@ -16,6 +17,14 @@ async function createConnectedSnapshot() {
   const snapshot = await session.connect();
   return { session, snapshot };
 }
+
+beforeEach(() => {
+  setLocale('ko');
+});
+
+afterEach(() => {
+  setLocale(null);
+});
 
 describe('buildDiagnosticsBundle', () => {
   it('includes source and computes SHA-256 on demand (never stale or null)', async () => {

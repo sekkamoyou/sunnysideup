@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { conflictFieldLabelKo } from '../lib/format.js';
+  import { t } from '../lib/i18n.js';
 
   interface Props {
     open: boolean;
@@ -58,14 +59,13 @@
   onclose={handleClose}
 >
   <div class="ny-stack">
-    <h2 id="conflict-dialog-title" class="ny-section-title">마우스 설정이 바뀌었어요</h2>
+    <h2 id="conflict-dialog-title" class="ny-section-title">{t('conflictDialog.title')}</h2>
     <p id="conflict-dialog-desc" class="ny-ui-body ssu-muted">
-      마지막으로 읽은 뒤 마우스에서 같은 항목이 바뀌었어요. 새로 읽어서 확인하거나, 내 편집 내용으로 덮어쓸 수
-      있어요.
+      {t('conflictDialog.body')}
     </p>
 
     <div class="ny-stack ssu-stack-tight">
-      <span class="ny-field__label">마우스에서 바뀐 항목</span>
+      <span class="ny-field__label">{t('conflictDialog.changedOnMouse')}</span>
       <ul class="ssu-plain-list">
         {#each conflictFields as field (field)}
           <li>{conflictFieldLabelKo(field)}</li>
@@ -75,7 +75,7 @@
 
     {#if changes.length > 0}
       <div class="ny-stack ssu-stack-tight">
-        <span class="ny-field__label">내가 바꾼 항목</span>
+        <span class="ny-field__label">{t('conflictDialog.changedByMe')}</span>
         <ul class="ssu-plain-list">
           {#each changes as change (change)}
             <li>{change}</li>
@@ -91,10 +91,10 @@
       bind:this={refreshButton}
       onclick={refresh}
     >
-      마우스 설정으로 새로고침
+      {t('conflictDialog.refresh')}
     </button>
     <button class="ny-button ny-button--danger" type="button" onclick={overwrite}>
-      내 편집 내용으로 덮어쓰기
+      {t('conflictDialog.overwrite')}
     </button>
   </div>
 </dialog>

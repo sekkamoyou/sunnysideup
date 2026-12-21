@@ -4,6 +4,7 @@
  * sessionStorage, separated per connection source so mock activity never
  * clears a real-hardware pending record.
  */
+import { t } from './i18n.js';
 import { getLocalStorage, getSessionStorage, type StorageLike } from './storage.js';
 
 export const PENDING_COMMIT_KEYS = {
@@ -51,14 +52,14 @@ export function persistPendingCommit(
     return {
       ok: false,
       failedStores: Math.max(1, storages.length),
-      error: new Error(`지원하지 않는 연결 출처예요: ${record.source}`),
+      error: new Error(t('pending.unsupportedSource', { source: record.source })),
     };
   }
   if (storages.length === 0) {
     return {
       ok: false,
       failedStores: 1,
-      error: new Error('브라우저 저장소를 사용할 수 없어요.'),
+      error: new Error(t('pending.noStorage')),
     };
   }
   const text = JSON.stringify(record);

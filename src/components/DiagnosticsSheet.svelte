@@ -2,6 +2,7 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
   import type { DecodedConfig, MirrorSnapshot, MouseSessionSnapshot } from 'libyolk';
+  import { t } from '../lib/i18n.js';
   import type { SunnyStorePhase } from '../lib/session-store.js';
   import type { SnapshotStore, SnapshotStoreState } from '../lib/snapshot-store.js';
   import SnapshotDiffTab from './SnapshotDiffTab.svelte';
@@ -43,10 +44,10 @@
   let activeTab = $state<TabId>('diff');
   let suppressClose = false;
 
-  const tabs: readonly { id: TabId; label: string }[] = [
-    { id: 'diff', label: '스냅샷 비교' },
-    { id: 'diagnostics', label: '진단 · 패킷' },
-    { id: 'fields', label: '필드 맵' },
+  const tabs: readonly { id: TabId; labelKey: string }[] = [
+    { id: 'diff', labelKey: 'diag.tab.diff' },
+    { id: 'diagnostics', labelKey: 'diag.tab.packets' },
+    { id: 'fields', labelKey: 'diag.tab.fields' },
   ];
 
   $effect(() => {
@@ -111,12 +112,10 @@
 >
   <div class="ssu-sheet-head">
     <div class="ny-stack ssu-stack-tight">
-      <h2 id="diagnostics-sheet-title" class="ny-section-title">진단 도구</h2>
-      <p id="diagnostics-sheet-desc" class="ny-caption">
-        스냅샷 비교, 패킷과 이벤트 덤프, 필드 맵을 확인해요. 실물 마우스는 읽기 전용으로만 동작해요.
-      </p>
+      <h2 id="diagnostics-sheet-title" class="ny-section-title">{t('diag.title')}</h2>
+      <p id="diagnostics-sheet-desc" class="ny-caption">{t('diag.desc')}</p>
     </div>
-    <button class="ny-button ny-button--icon" type="button" aria-label="진단 도구 닫기" onclick={close}>
+    <button class="ny-button ny-button--icon" type="button" aria-label={t('diag.closeAria')} onclick={close}>
       <X class="ny-icon" aria-hidden="true" />
     </button>
   </div>
@@ -127,7 +126,7 @@
         class="ny-tabs"
         role="tablist"
         tabindex="-1"
-        aria-label="진단 보기"
+        aria-label={t('diag.tabsAria')}
         bind:this={tablistEl}
         onkeydown={handleTabKeydown}
       >
@@ -143,7 +142,7 @@
             data-tab={tab.id}
             onclick={() => (activeTab = tab.id)}
           >
-            {tab.label}
+            {t(tab.labelKey as Parameters<typeof t>[0])}
           </button>
         {/each}
       </div>

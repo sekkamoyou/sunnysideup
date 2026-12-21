@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { setLocale } from './i18n.js';
 import { OP1_8K_V2_FW0111_FIXTURE, createMouseProfile } from 'libyolk';
 import type { StorageLike } from './storage.js';
 import {
@@ -45,6 +46,14 @@ function quotaStorage(): StorageLike {
     removeItem: () => {},
   };
 }
+
+beforeEach(() => {
+  setLocale('ko');
+});
+
+afterEach(() => {
+  setLocale(null);
+});
 
 describe('backup & profile storage', () => {
   it('auto-adds a backup only when source+firmwareRaw+sha256 is missing', () => {
@@ -97,9 +106,9 @@ describe('backup & profile storage', () => {
     });
     const read = readRawBackupList(storage);
     expect(read.items).toEqual([]);
-    expect(read.error).toContain('건너뛰었어요');
+    expect(read.error).toContain('건너뛰었습니다');
     expect(readRawBackupList(memoryStorage({ [RAW_BACKUPS_KEY]: '{bad json' })).error).toContain(
-      '읽지 못했어요',
+      '읽지 못했습니다',
     );
   });
 
@@ -121,7 +130,7 @@ describe('backup & profile storage', () => {
     });
     const mixed = readProfileList(corrupted);
     expect(mixed.items).toHaveLength(1);
-    expect(mixed.error).toContain('건너뛰었어요');
+    expect(mixed.error).toContain('건너뛰었습니다');
   });
 });
 

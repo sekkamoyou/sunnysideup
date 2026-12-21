@@ -3,6 +3,7 @@
   import { Download, FileUp, Trash } from '@lucide/svelte';
   import type { SnapshotRecord, SnapshotSlot } from '../lib/snapshot-store.js';
   import { formatDateTime } from '../lib/format.js';
+  import { formatNumber, t, type MessageKey } from '../lib/i18n.js';
 
   interface Props {
     slot: SnapshotSlot;
@@ -28,24 +29,24 @@
   function formatLabel(format: SnapshotRecord['format']): string {
     switch (format) {
       case 'native-phase0-json':
-        return 'phase0 덤프 JSON';
+        return t('snapshot.format.native');
       case 'webhid-spike-json':
-        return 'WebHID 스파이크 JSON';
+        return t('snapshot.format.spike');
       case 'libyolk-bundle-json':
-        return 'libyolk 진단 번들 JSON';
+        return t('snapshot.format.bundle');
       case 'raw-hex':
-        return 'Raw Hex';
+        return t('snapshot.format.rawHex');
       case 'session':
-        return '현재 세션 값';
+        return t('snapshot.format.session');
     }
   }
 </script>
 
-<section class={slotClass} aria-label={`스냅샷 ${slot}`}>
+<section class={slotClass} aria-label={t('slotCard.aria', { slot })}>
   <div class="ssu-section-head">
-    <h3 class="ny-feed-title">스냅샷 {slot}</h3>
+    <h3 class="ny-feed-title">{t('slotCard.title', { slot })}</h3>
     {#if record}
-      <span class="ny-badge">{record.bytes.length.toLocaleString('ko-KR')}바이트</span>
+      <span class="ny-badge">{t('common.bytes', { count: formatNumber(record.bytes.length) })}</span>
     {/if}
   </div>
 
@@ -66,7 +67,7 @@
       onclick={() => fileInput?.click()}
     >
       <FileUp class="ny-icon ny-icon--sm" aria-hidden="true" />
-      파일 불러오기
+      {t('slotCard.importFile')}
     </button>
     <button
       class="ny-button ny-button--outline ny-button--sm"
@@ -75,12 +76,12 @@
       disabled={!mirrorAvailable}
     >
       <Download class="ny-icon ny-icon--sm" aria-hidden="true" />
-      현재 세션 값 저장
+      {t('slotCard.saveCurrent')}
     </button>
     {#if record}
       <button class="ny-button ny-button--subtle ny-button--sm" type="button" onclick={() => onClear(slot)}>
         <Trash class="ny-icon ny-icon--sm" aria-hidden="true" />
-        비우기
+        {t('slotCard.clear')}
       </button>
     {/if}
   </div>
@@ -92,13 +93,13 @@
         {formatLabel(record.format)} · {formatDateTime(record.savedAt)}
       </span>
       <div class="ssu-badge-row">
-        <span class="ny-badge">폴링 {record.decoded.pollingHz.toLocaleString('ko-KR')} Hz</span>
+        <span class="ny-badge">{t('slotCard.pollingBadge', { hz: formatNumber(record.decoded.pollingHz) })}</span>
         <span class="ny-badge">
           LOD {record.decoded.lodMm === null ? '—' : `${record.decoded.lodMm.toFixed(1)} mm`}
         </span>
-        <span class="ny-badge">{record.decoded.cpiStageCount}단계 CPI</span>
+        <span class="ny-badge">{t('slotCard.cpiCount', { count: record.decoded.cpiStageCount })}</span>
         {#if !record.decoded.warnings.leftClickPresent}
-          <span class="ny-badge ny-badge--warn">왼쪽 클릭 없음</span>
+          <span class="ny-badge ny-badge--warn">{t('slotCard.noLeftClick')}</span>
         {/if}
       </div>
       {#if record.notes.length > 0}
@@ -107,7 +108,7 @@
     </div>
   {:else}
     <p class="ny-caption ssu-muted">
-      파일을 불러오거나 현재 세션 값을 저장해 비교 기준을 만들어 보세요. 파일은 최대 16 MiB까지 읽어요.
+      {t('slotCard.hint')}
     </p>
   {/if}
 </section>

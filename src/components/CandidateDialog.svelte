@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import type { SnapshotCandidate, SnapshotFormat } from '../lib/snapshot-import.js';
+  import { formatNumber, t, type MessageKey } from '../lib/i18n.js';
 
   interface Props {
     open: boolean;
@@ -41,13 +42,13 @@
   function formatLabel(format: SnapshotFormat): string {
     switch (format) {
       case 'native-phase0-json':
-        return 'phase0 덤프 JSON';
+        return t('snapshot.format.native');
       case 'webhid-spike-json':
-        return 'WebHID 스파이크 JSON';
+        return t('snapshot.format.spike');
       case 'libyolk-bundle-json':
-        return 'libyolk 진단 번들 JSON';
+        return t('snapshot.format.bundle');
       case 'raw-hex':
-        return 'Raw Hex';
+        return t('snapshot.format.rawHex');
     }
   }
 
@@ -83,16 +84,19 @@
 >
   <div class="ny-stack">
     <h2 id="candidate-dialog-title" class="ny-section-title">
-      스냅샷 {target}에 저장할 후보
+      {t('candidate.title', { target })}
     </h2>
     <p id="candidate-dialog-desc" class="ny-ui-body ssu-muted">
-      {fileName || '파일'}에서 설정 스냅샷 {candidates.length}개를 찾았어요. 저장할 후보를 하나 골라 주세요.
+      {t('candidate.desc', {
+        file: fileName || t('candidate.fileFallback'),
+        count: candidates.length,
+      })}
     </p>
     {#if skipped.length > 0}
-      <p class="ny-caption ssu-muted">FW/SET 등 제외된 버퍼 {skipped.length}개는 후보에서 빠졌어요.</p>
+      <p class="ny-caption ssu-muted">{t('candidate.skipped', { count: skipped.length })}</p>
     {/if}
     <fieldset class="ssu-fieldset">
-      <legend class="ny-visually-hidden">스냅샷 후보</legend>
+      <legend class="ny-visually-hidden">{t('candidate.legend')}</legend>
       {#each candidates as candidate (candidate.id)}
         <label class="ny-choice ssu-candidate">
           <input
@@ -105,8 +109,12 @@
           <span>
             <span class="ssu-candidate-title">{candidate.label}</span>
             <span class="ny-caption ssu-candidate-meta">
-              {formatLabel(candidate.format)} · {candidate.rawLength.toLocaleString('ko-KR')}바이트 · 폴링
-              {candidate.decoded.pollingHz.toLocaleString('ko-KR')} Hz · {candidate.decoded.cpiStageCount}단계 CPI
+              {t('candidate.meta', {
+                format: formatLabel(candidate.format),
+                bytes: formatNumber(candidate.rawLength),
+                hz: formatNumber(candidate.decoded.pollingHz),
+                count: candidate.decoded.cpiStageCount,
+              })}
             </span>
             {#if candidate.notes.length > 0}
               <span class="ny-caption ssu-candidate-meta">{candidate.notes.join(' · ')}</span>
@@ -117,9 +125,9 @@
     </fieldset>
   </div>
   <div class="ny-actions ssu-dialog-actions">
-    <button class="ny-button ny-button--secondary" type="button" onclick={cancel}>취소</button>
+    <button class="ny-button ny-button--secondary" type="button" onclick={cancel}>{t('common.cancel')}</button>
     <button class="ny-button" type="button" onclick={confirm} disabled={!selectedCandidate}>
-      이 스냅샷 사용
+      {t('candidate.use')}
     </button>
   </div>
 </dialog>

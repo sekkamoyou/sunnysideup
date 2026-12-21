@@ -17,6 +17,7 @@ import {
   isDraftLeftHanded,
   isOnlyLeftClickSlot,
 } from './driver-draft.js';
+import { setLocale } from './i18n.js';
 
 function golden() {
   return decodeConfigFrame(OP1_8K_V2_FW0111_FIXTURE.configWebHid);
@@ -106,6 +107,22 @@ describe('driver draft & patch diff', () => {
     });
   });
 
+  it('localizes left-handed toggle warnings instead of exposing libyolk Korean copy', () => {
+    const base = golden();
+    const draft = draftFromDecoded(base);
+    draft.buttons[1] = {
+      ...draft.buttons[1]!,
+      action: { type: 'raw', raw: [0x00, 0x01, 0xa5, 0x00, 0x00, 0x00] },
+    };
+    setLocale('en');
+    const english = applyLeftHandedToggle(base, draft, true);
+    expect(english.warnings).toEqual(['Replaced the unknown action on slot 1 with a default Right Click.']);
+    setLocale('ko');
+    const korean = applyLeftHandedToggle(base, draft, true);
+    expect(korean.warnings).toEqual(['슬롯 1 알 수 없는 동작을 오른쪽 클릭으로 대체']);
+    setLocale(null);
+  });
+
   it('toggles left-handed mode via buildLeftHandedPatch without touching control bytes', () => {
     const base = golden();
     const draft = draftFromDecoded(base);
@@ -138,6 +155,37 @@ describe('driver draft & patch diff', () => {
     expect(loaded.lodIndex).toBe(1);
     expect(loaded.motionSync).toBe(true);
     expect(loaded.buttons[2]?.action).toEqual({ type: 'media', key: 'mute' });
+  });
+
+  it('omits pollingHz in Glass Mode profiles and keeps saved switch baselines clean', () => {
+    const frame = OP1_8K_V2_FW0111_FIXTURE.configWebHid.slice();
+    frame[21] = 2; // 4,000 Hz device
+    const device = decodeConfigFrame(frame);
+    const draft = draftFromDecoded(device);
+    draft.pollingHz = 8000;
+    draft.glassMode = true;
+    draft.lodIndex = 0;
+    draft.buttons[0] = { ...draft.buttons[0]!, spdtMode: 'gx-safe' };
+    draft.buttons[1] = { ...draft.buttons[1]!, spdtMode: 'off', multiclick: 4 };
+    draft.buttons[2] = { ...draft.buttons[2]!, multiclick: 12 };
+    const patch = buildProfilePatchFromDraft(draft);
+    expect(patch.glassMode).toBe(true);
+    expect('pollingHz' in patch).toBe(false);
+    // Glass Mode locks polling to the 4,000 Hz device value (as the UI does on toggle).
+    draft.pollingHz = device.pollingHz;
+    // libyolk validates profiles against its 8,000 Hz fixture; the omitted polling must pass there.
+    const profile = createMouseProfile('글래스', patch, '2026-12-18T00:00:00.000Z');
+    expect(profile.patch.pollingHz).toBeUndefined();
+    // The saved baseline is projected from the 4,000 Hz device frame, so nothing is dirty after saving.
+    const baseline = encodeConfigPatch(device.raw, profile.patch).decoded;
+    const diff = buildPatchFromDraft(baseline, draft);
+    expect(diff.changes).toEqual([]);
+    expect(diff.patch).toEqual({});
+    // Loading keeps the device's locked polling rate and the saved switch controls.
+    const loaded = applyPatchToDraft(device, profile.patch);
+    expect(loaded.glassMode).toBe(true);
+    expect(loaded.pollingHz).toBe(4000);
+    expect(loaded.buttons[0]?.spdtMode).toBe('gx-safe');
   });
 
   it('applies a single action edit to a slot without mutating other slots', () => {
