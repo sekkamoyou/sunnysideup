@@ -22,6 +22,7 @@ import {
   type MouseSessionOptions,
   type MouseSessionSnapshot,
   type PendingCommitRecord,
+  type PendingWriteOperation,
   type RawBackupV1,
   type RestoreRawBackupOptions,
   type SessionSource,
@@ -80,6 +81,11 @@ export interface SunnyStoreState {
 
 export interface SunnySessionStoreOptions {
   readonly tuning?: SunnySessionTuning;
+  /** Runs inside a real WebHID Store transaction after Fresh Load and before dispatch. */
+  readonly onBeforeRealCommit?: (info: {
+    readonly operation: PendingWriteOperation;
+    readonly reportId: number;
+  }) => void;
 }
 
 type SunnyStorePatch = {
@@ -89,6 +95,9 @@ type SunnyStorePatch = {
 export class SunnySessionStore {
   readonly #adapters: SunnyAdapters;
   readonly #tuning: SunnySessionTuning;
+  readonly #onBeforeRealCommit:
+    | ((info: { readonly operation: PendingWriteOperation; readonly reportId: number }) => void)
+    | undefined;
   #session: MouseSession | null = null;
   #sessionTransport: HidTransport | null = null;
   #unsubscribeSession: (() => void) | null = null;
@@ -99,6 +108,7 @@ export class SunnySessionStore {
   constructor(adapters: SunnyAdapters, options: SunnySessionStoreOptions = {}) {
     this.#adapters = adapters;
     this.#tuning = options.tuning ?? {};
+    this.#onBeforeRealCommit = options.onBeforeRealCommit;
     this.#state = {
       phase: 'idle',
       webHidSupported: this.#checkWebHidSupported(),
@@ -264,11 +274,13 @@ export class SunnySessionStore {
       const options: MouseSessionOptions = {
         transport,
         source: 'webhid',
-        // Real WebHID sessions may write config only; factory reset stays disabled.
-        // libyolk still forces read-only for unknown firmware or missing Web Locks.
-        writeScope: 'config-write',
+        // Real WebHID sessions request full config + factory reset scope; libyolk
+        // still downgrades read-only when firmware is unknown or Web Locks/transport
+        // scope do not allow factory reset.
+        writeScope: 'factory-reset',
         ...(locks ? { locks } : {}),
         ...this.#tuning,
+        ...(this.#onBeforeRealCommit ? { onBeforeCommit: this.#onBeforeRealCommit } : {}),
         onPendingCommitChange: (record, source) => this.#handlePendingCommitChange(record, source),
       };
       session = new MouseSession(options);

@@ -2,7 +2,7 @@
 <script lang="ts">
   import { Download, Ellipsis, FileUp, Plus, X } from '@lucide/svelte';
   import { tick } from 'svelte';
-  import type { MouseProfileV1, RawBackupV1 } from 'libyolk';
+  import type { MouseProfileV1, RawBackupV1, SessionSource } from 'libyolk';
   import { formatBackupDate, formatFirmwareVersion } from '../lib/format.js';
   import { MOUSE_LED_COLORS } from '../lib/design-vectors.js';
   import { formatNumber, t } from '../lib/i18n.js';
@@ -14,6 +14,7 @@
     storageError: string | null;
     sessionReady: boolean;
     canRestore?: boolean;
+    currentSource?: SessionSource | null;
     startInSave?: boolean;
     onClose: () => void;
     onSaveProfile: (name: string) => string | null;
@@ -23,6 +24,7 @@
     onImportProfile: (text: string, fileName: string) => string | null;
     onDownloadBackup: (backup: RawBackupV1) => void;
     onRestoreBackup: (backup: RawBackupV1) => void;
+    onDeleteBackup?: (backup: RawBackupV1) => void | Promise<void>;
   }
 
   let {
@@ -32,6 +34,7 @@
     storageError,
     sessionReady,
     canRestore,
+    currentSource = null,
     startInSave = false,
     onClose,
     onSaveProfile,
@@ -41,6 +44,7 @@
     onImportProfile,
     onDownloadBackup,
     onRestoreBackup,
+    onDeleteBackup = () => {},
   }: Props = $props();
 
   let dialogEl: HTMLDialogElement | null = $state(null);
@@ -186,6 +190,44 @@
 
   function backupFirmware(backup: RawBackupV1): string {
     return backup.firmwareVersion || formatFirmwareVersion(backup.firmwareRaw);
+  }
+
+  function backupSourceLabel(backup: RawBackupV1): string {
+    if (backup.source === 'mock') return t('preset.sourceVirtual');
+    if (backup.source === 'webhid') return t('preset.sourceHardware');
+    return t('preset.sourceUnknown');
+  }
+
+  function backupDeleteLabel(backup: RawBackupV1, fw: string): string {
+    return t('preset.deleteBackupAria', {
+      fw,
+      source: backupSourceLabel(backup),
+      stamp: backup.createdAt ? formatBackupDate(backup.createdAt) : t('preset.noTimestamp'),
+      sha: backup.sha256.slice(0, 8),
+    });
+  }
+
+  // `source` is self-declared JSON metadata for accidental-misuse prevention,
+  // not cryptographic proof of origin. Real sessions only restore hardware backups.
+  function backupBlockedOnHardware(backup: RawBackupV1): boolean {
+    return currentSource === 'webhid' && backup.source !== 'webhid';
+  }
+
+  async function deleteBackupAt(backup: RawBackupV1, index: number): Promise<void> {
+    await onDeleteBackup(backup);
+    await tick();
+    const rows = dialogEl
+      ? [...dialogEl.querySelectorAll<HTMLElement>('.ssu-backup-row')]
+      : [];
+    if (rows.length === 0) {
+      (closeButton ?? dialogEl?.querySelector<HTMLButtonElement>('button'))?.focus();
+      return;
+    }
+    const targetRow = rows[Math.min(index, rows.length - 1)];
+    const targetButton =
+      targetRow?.querySelector<HTMLButtonElement>('button') ??
+      dialogEl?.querySelector<HTMLButtonElement>('button');
+    targetButton?.focus();
   }
 
   function togglePresetMenu(index: number): void {
@@ -410,11 +452,19 @@
         </div>
       {:else}
         <ul class="ssu-preset-list" aria-label={t('preset.backupsListAria')}>
-          {#each backups as backup (backup.id ?? backup.sha256 + backup.createdAt)}
+          {#each backups as backup, index (backup.id ?? backup.sha256 + backup.createdAt)}
             {@const fw = backupFirmware(backup)}
+            {@const blockedSource = backupBlockedOnHardware(backup)}
             <li class="ssu-preset-row ssu-backup-row">
               <div class="ssu-preset-text">
-                <strong class="ssu-preset-name">OP1 8K v2</strong>
+                <div class="ssu-backup-heading">
+                  <strong class="ssu-preset-name">OP1 8K v2</strong>
+                  <span
+                    class="ny-badge ssu-backup-source"
+                    class:ny-badge--warn={backup.source !== 'webhid'}
+                    data-backup-source={backup.source ?? 'unknown'}
+                  >{backupSourceLabel(backup)}</span>
+                </div>
                 <span class="ssu-preset-meta">
                   {t('preset.backupMeta', {
                     date: backup.createdAt ? formatBackupDate(backup.createdAt) : t('preset.noTimestamp'),
@@ -434,10 +484,19 @@
                 <button
                   class="ny-button ny-button--secondary ny-button--sm"
                   type="button"
-                  disabled={!sessionReady || !restoreAllowed}
+                  disabled={!sessionReady || !restoreAllowed || blockedSource}
+                  title={blockedSource ? t('preset.restoreSourceBlocked') : undefined}
                   onclick={() => onRestoreBackup(backup)}
                 >
                   {t('preset.restore')}
+                </button>
+                <button
+                  class="ny-button ny-button--subtle ny-button--sm"
+                  type="button"
+                  aria-label={backupDeleteLabel(backup, fw)}
+                  onclick={() => void deleteBackupAt(backup, index)}
+                >
+                  {t('common.delete')}
                 </button>
               </div>
             </li>

@@ -62,6 +62,7 @@ function renderSheet(
     backups?: readonly RawBackupV1[];
     sessionReady?: boolean;
     canRestore?: boolean;
+    currentSource?: 'webhid' | 'mock' | 'unknown' | null;
     storageError?: string | null;
     startInSave?: boolean;
   } = {},
@@ -75,6 +76,7 @@ function renderSheet(
     onImportProfile: vi.fn(() => null),
     onDownloadBackup: vi.fn(),
     onRestoreBackup: vi.fn(),
+    onDeleteBackup: vi.fn(),
     onClose: vi.fn(),
   };
   const component = mount(ProfileBackupSheet, {
@@ -86,6 +88,7 @@ function renderSheet(
       storageError: overrides.storageError ?? null,
       sessionReady: overrides.sessionReady ?? true,
       canRestore: overrides.canRestore ?? true,
+      currentSource: overrides.currentSource ?? 'webhid',
       startInSave: overrides.startInSave ?? false,
       ...callbacks,
     },
@@ -212,16 +215,67 @@ describe('ProfileBackupSheet (presets & backups)', () => {
     unmount(component);
   });
 
-  it('shows backup metadata and download/restore actions', () => {
+  it('shows backup metadata and download/restore/delete actions', () => {
     const { component, callbacks } = renderSheet();
     expect(document.body.textContent).toContain('기기 백업');
     expect(document.body.textContent).toContain('OP1 8K v2');
+    expect(document.body.textContent).toContain('실물 기기');
     expect(document.body.textContent).toContain('펌웨어 V1.11');
     findButton('다운로드').click();
     expect(callbacks.onDownloadBackup).toHaveBeenCalledWith(sampleBackup);
     findButton('복원').click();
     expect(callbacks.onRestoreBackup).toHaveBeenCalledWith(sampleBackup);
+    findButton('삭제').click();
+    expect(callbacks.onDeleteBackup).toHaveBeenCalledWith(sampleBackup);
     expect(document.getElementById('profile-name')).toBeNull();
+    unmount(component);
+  });
+
+  it('labels mock and source-missing backups and blocks restoring them to real hardware', () => {
+    const mockBackup = {
+      ...sampleBackup,
+      id: 'mock-1',
+      source: 'mock',
+      createdAt: Date.UTC(2026, 11, 18, 12, 5),
+    } as unknown as RawBackupV1;
+    const noSourceBackup = {
+      ...sampleBackup,
+      id: 'unknown-1',
+      source: undefined,
+      createdAt: Date.UTC(2026, 11, 18, 12, 6),
+    } as unknown as RawBackupV1;
+    const { component, callbacks } = renderSheet({
+      backups: [sampleBackup, mockBackup, noSourceBackup],
+      currentSource: 'webhid',
+    });
+    const rows = [...document.querySelectorAll<HTMLLIElement>('.ssu-backup-row')];
+    expect(rows).toHaveLength(3);
+    expect(rows[0]?.textContent).toContain('실물 기기');
+    expect(rows[1]?.textContent).toContain('가상 기기');
+    expect(rows[2]?.textContent).toContain('출처 미확인');
+    const restoreButton = (row: HTMLLIElement | undefined) =>
+      [...(row?.querySelectorAll('button') ?? [])].find(
+        (button) => button.textContent?.trim() === '복원',
+      )!;
+    expect(restoreButton(rows[0]).disabled).toBe(false);
+    expect(restoreButton(rows[1]).disabled).toBe(true);
+    expect(restoreButton(rows[1]).title).toContain('실물 기기에는 실물 기기 백업만');
+    expect(restoreButton(rows[2]).disabled).toBe(true);
+    expect(restoreButton(rows[2]).title).toContain('실물 기기에는 실물 기기 백업만');
+
+    const deleteButtons = rows.map(
+      (row) =>
+        [...row.querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) => button.textContent?.trim() === '삭제',
+        )!,
+    );
+    const labels = new Set(deleteButtons.map((button) => button.getAttribute('aria-label')));
+    expect(labels.size).toBe(3);
+    expect(deleteButtons[0]?.getAttribute('aria-label')).toContain('V1.11');
+    expect(deleteButtons[0]?.getAttribute('aria-label')).toContain('실물 기기');
+    expect(deleteButtons[0]?.getAttribute('aria-label')).toContain(sampleBackup.sha256.slice(0, 8));
+    deleteButtons[1]?.click();
+    expect(callbacks.onDeleteBackup).toHaveBeenCalledWith(mockBackup);
     unmount(component);
   });
 

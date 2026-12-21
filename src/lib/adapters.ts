@@ -22,7 +22,7 @@ export const browserAdapters: SunnyAdapters = {
     const device = await pickOp1Device();
     if (!device) return null;
     return {
-      open: () => openOp1Device(device, { writeScope: 'config-write' }),
+      open: () => openOp1Device(device, { writeScope: 'factory-reset' }),
     };
   },
 };

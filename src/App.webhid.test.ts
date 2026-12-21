@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import type { RawBackupV1 } from 'libyolk';
 import type { MockTransport, MockTransportOptions } from 'libyolk/mock';
 import { setLocale } from './lib/i18n.js';
 
@@ -10,12 +11,96 @@ const hoisted = vi.hoisted(() => ({
   pickCount: 0,
   transportOptions: {} as MockTransportOptions,
   cancelPicker: false,
+  useFakeWebHid: false,
+  webHidResets: [] as Uint8Array[],
+  holdNextLock: false,
+  lockEntered: null as (() => void) | null,
+  lockRelease: null as (() => void) | null,
 }));
 
 vi.mock('./lib/adapters.js', async () => {
   const { createMockOp1Transport } = await import('libyolk/mock');
-  const makeTransport = () =>
-    createMockOp1Transport({ writeScope: 'config-write', ...hoisted.transportOptions });
+  const { WebHidTransport } = await import('libyolk/webhid');
+  const { OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+  const dataView = (bytes: Uint8Array): DataView => {
+    const copy = bytes.slice();
+    return new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
+  };
+  const createFakeWebHidTransport = () => {
+    let opened = true;
+    let last: 'fw' | 'config' | 'write' | null = null;
+    let storedFrame = OP1_8K_V2_FW0111_FIXTURE.configWebHid.slice();
+    const firmwareFrame = OP1_8K_V2_FW0111_FIXTURE.firmwareWebHid.slice();
+    const device = {
+      vendorId: 0x3367,
+      productId: 0x1978,
+      productName: 'Endgame Gear OP1 8K v2',
+      collections: [
+        {
+          usagePage: 0xff01,
+          usage: 0x0002,
+          featureReports: [{ reportId: 0xa0 }, { reportId: 0xa1 }],
+        },
+      ],
+      get opened(): boolean {
+        return opened;
+      },
+      async open(): Promise<void> {
+        opened = true;
+      },
+      async close(): Promise<void> {
+        opened = false;
+      },
+      async sendFeatureReport(reportId: number, data: Uint8Array): Promise<void> {
+        if (!opened) throw Object.assign(new Error('closed'), { name: 'InvalidStateError' });
+        if (reportId === 0xa1 && data[0] === 0x02) {
+          last = 'fw';
+          return;
+        }
+        if (reportId === 0xa1 && data[0] === 0x12) {
+          last = 'config';
+          return;
+        }
+        if (reportId === 0xa0 && data[0] === 0x11) {
+          const frame = new Uint8Array(1040);
+          frame[0] = 0xa1;
+          frame[1] = 0x01;
+          frame.set(data.subarray(15, 1039), 16);
+          storedFrame = frame;
+          last = 'write';
+          return;
+        }
+        if (reportId === 0xa1 && data[0] === 0x13) {
+          hoisted.webHidResets.push(data.slice());
+          last = 'write';
+          return;
+        }
+        throw Object.assign(new Error('unexpected write'), { name: 'NotSupportedError' });
+      },
+      async receiveFeatureReport(reportId: number): Promise<DataView> {
+        if (!opened) throw Object.assign(new Error('closed'), { name: 'InvalidStateError' });
+        if (last === 'fw' && reportId === 0xa1) return dataView(firmwareFrame);
+        if (last === 'config' && reportId === 0xa0) return dataView(storedFrame);
+        if (last === 'write' && reportId === 0xa1) {
+          const ack = new Uint8Array(64);
+          ack[0] = 0xa1;
+          ack[1] = 0x01;
+          last = null;
+          return dataView(ack);
+        }
+        throw Object.assign(new Error('unexpected read'), { name: 'NotSupportedError' });
+      },
+      addEventListener(): void {},
+      removeEventListener(): void {},
+    };
+    return new WebHidTransport(device, { writeScope: 'factory-reset' });
+  };
+  const makeTransport = () => {
+    if (hoisted.useFakeWebHid) {
+      return createFakeWebHidTransport() as unknown as MockTransport;
+    }
+    return createMockOp1Transport({ writeScope: 'factory-reset', ...hoisted.transportOptions });
+  };
   return {
     browserAdapters: {
       isWebHidSupported: () => true,
@@ -25,10 +110,17 @@ vi.mock('./lib/adapters.js', async () => {
           _options: { readonly mode: 'exclusive' },
           callback: () => Promise<T>,
         ): Promise<T> {
+          if (hoisted.holdNextLock) {
+            hoisted.holdNextLock = false;
+            hoisted.lockEntered?.();
+            await new Promise<void>((resolve) => {
+              hoisted.lockRelease = resolve;
+            });
+          }
           return callback();
         },
       }),
-      createMockTransport: () => makeTransport(),
+      createMockTransport: () => createMockOp1Transport(hoisted.transportOptions),
       pickRealDevice: async () => {
         hoisted.pickCount += 1;
         if (hoisted.cancelPicker) return null;
@@ -68,6 +160,11 @@ beforeEach(() => {
   hoisted.pickCount = 0;
   hoisted.transportOptions = {};
   hoisted.cancelPicker = false;
+  hoisted.useFakeWebHid = false;
+  hoisted.webHidResets.length = 0;
+  hoisted.holdNextLock = false;
+  hoisted.lockEntered = null;
+  hoisted.lockRelease = null;
   window.localStorage.clear();
   window.sessionStorage.clear();
   window.history.replaceState({}, '', '/');
@@ -107,6 +204,41 @@ function radioByLabel(label: string): HTMLInputElement {
   return input;
 }
 
+function createConfigReceiveGate(): {
+  readonly transportOptions: MockTransportOptions;
+  arm(): { readonly entered: Promise<void>; release: () => void };
+} {
+  let active = false;
+  let enteredResolve: () => void = () => {};
+  let releaseResolve: () => void = () => {};
+  const transportOptions: MockTransportOptions = {
+    hooks: {
+      beforeReceive: async (reportId) => {
+        if (active && reportId === 0xa0) {
+          active = false;
+          enteredResolve();
+          await new Promise<void>((resolve) => {
+            releaseResolve = resolve;
+          });
+        }
+      },
+    },
+  };
+  return {
+    transportOptions,
+    arm() {
+      active = true;
+      const entered = new Promise<void>((resolve) => {
+        enteredResolve = resolve;
+      });
+      return {
+        entered,
+        release: () => releaseResolve(),
+      };
+    },
+  };
+}
+
 async function connectReal(connectLabel = '디바이스 연결하기'): Promise<ReturnType<typeof mount>> {
   const component = mount(App, { target: document.body });
   flushSync();
@@ -135,7 +267,7 @@ describe('Writable WebHID device integration', () => {
     const factoryReset = [
       ...document.querySelectorAll<HTMLButtonElement>('#device-menu button'),
     ].find((button) => button.textContent?.includes('공장 초기화'));
-    expect(factoryReset?.disabled).toBe(true);
+    expect(factoryReset?.disabled).toBe(false);
     document.getElementById('device-menu-trigger')!.click();
     flushSync();
 
@@ -341,6 +473,834 @@ describe('Writable WebHID device integration', () => {
     expect(close.querySelector('svg')?.classList.contains('ny-icon')).toBe(true);
     expect(close.querySelector('svg')?.classList.contains('ny-icon--lg')).toBe(true);
     expect(close.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    unmount(component);
+  }, 15000);
+
+  it('locks real writes when the original backup cannot be saved and recovers after retry verifies storage', async () => {
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'sunnysideup:raw-backups') {
+          const error = new Error('storage full');
+          error.name = 'QuotaExceededError';
+          throw error;
+        }
+        return originalSetItem.call(this, key, value);
+      });
+    const component = await connectReal();
+    await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+    const workspaceAlert = document.querySelector('.ssu-workspace .ny-alert--warn');
+    expect(workspaceAlert?.textContent).toContain('원본 백업 저장 안 됨');
+    expect(findButton('.ssu-workspace button', '저장소 다시 시도')).not.toBeNull();
+    expect(findButton('.ssu-workspace button', '원본 백업 다운로드')).not.toBeNull();
+    expect(findButton('.ssu-workspace button', '백업 파일 확인')).not.toBeNull();
+
+    radioByLabel('4000 Hz').click();
+    flushSync();
+    const blockedApply = document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn');
+    expect(blockedApply).not.toBeNull();
+    expect(blockedApply?.disabled).toBe(true);
+
+    setItemSpy.mockRestore();
+    findButton('.ssu-workspace button', '저장소 다시 시도').click();
+    flushSync();
+    await waitFor(() => document.querySelector('.ssu-workspace .ny-alert--warn') === null);
+    expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(false);
+    const stored = JSON.parse(window.localStorage.getItem('sunnysideup:raw-backups') ?? '[]') as Array<{
+      source?: string;
+    }>;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.source).toBe('webhid');
+    unmount(component);
+  }, 15000);
+
+  it('keeps writes locked when retry reports success but storage does not contain the original', async () => {
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'sunnysideup:raw-backups') return; // pretend save without persisting
+        return originalSetItem.call(this, key, value);
+      });
+    try {
+      const component = await connectReal();
+      await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+      expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBeNull();
+      findButton('.ssu-workspace button', '저장소 다시 시도').click();
+      flushSync();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      flushSync();
+      expect(document.querySelector('.ssu-workspace .ny-alert--warn')).not.toBeNull();
+      radioByLabel('4000 Hz').click();
+      flushSync();
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+      unmount(component);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  }, 15000);
+
+  it('keeps writes locked and reports an error when the backup Web Lock fails', async () => {
+    for (const mode of ['sync', 'async'] as const) {
+      const lockError = new Error(
+        mode === 'sync' ? 'synchronous lock failure' : 'SecurityError lock denied',
+      );
+      if (mode === 'async') lockError.name = 'SecurityError';
+      vi.stubGlobal('navigator', {
+        locks: {
+          request() {
+            if (mode === 'sync') throw lockError;
+            return Promise.reject(lockError);
+          },
+        },
+      });
+      try {
+        window.localStorage.clear();
+        window.sessionStorage.clear();
+        document.body.innerHTML = '';
+        hoisted.transports.length = 0;
+        hoisted.pickCount = 0;
+        const component = await connectReal();
+        await waitFor(
+          () => document.body.textContent?.includes(lockError.message) ?? false,
+        );
+        expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBeNull();
+        const alert = document.querySelector('.ssu-workspace .ny-alert--warn');
+        expect(alert?.textContent).toContain('원본 백업 저장 안 됨');
+        expect(document.querySelector('.ny-toast')?.textContent).toContain(lockError.message);
+        radioByLabel('4000 Hz').click();
+        flushSync();
+        expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(
+          true,
+        );
+        expect(hoisted.transports[0]!.getStats().writes.store).toBe(0);
+        unmount(component);
+      } finally {
+        vi.unstubAllGlobals();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+  }, 20000);
+
+  it('does not unlock writes on download, rejects bad files, and unlocks only after verifying the matching file', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'sunnysideup:raw-backups') {
+          const error = new Error('storage full');
+          error.name = 'QuotaExceededError';
+          throw error;
+        }
+        return originalSetItem.call(this, key, value);
+      });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        // Cancelable event is prevented yet click() returns normally.
+        this.dispatchEvent(new Event('click', { cancelable: true }));
+      });
+    const createObjectUrl = vi.fn(() => 'blob:original-backup');
+    const revokeObjectUrl = vi.fn();
+    const urlWithBlob = URL as unknown as {
+      createObjectURL?: (blob: Blob) => string;
+      revokeObjectURL?: (url: string) => void;
+    };
+    const previousCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const previousRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrl,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectUrl,
+    });
+    const uploadBackupFile = async (text: string): Promise<void> => {
+      const input = document.querySelector<HTMLInputElement>('.ssu-workspace input[type="file"]')!;
+      expect(input).not.toBeNull();
+      const file = new File([text], 'backup.json', { type: 'application/json' });
+      Object.defineProperty(input, 'files', {
+        configurable: true,
+        value: [file],
+      });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    try {
+      const component = await connectReal();
+      await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+      radioByLabel('4000 Hz').click();
+      flushSync();
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+
+      findButton('.ssu-workspace button', '원본 백업 다운로드').click();
+      flushSync();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      flushSync();
+      expect(createObjectUrl).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('.ssu-workspace .ny-alert--warn')).not.toBeNull();
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+      expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBeNull();
+      expect(document.body.textContent).toContain(
+        '원본 백업 다운로드를 요청했습니다. 저장한 파일을 확인하면 쓰기가 열립니다.',
+      );
+
+      const mockFile = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+        firmwareRaw: 0x0111,
+        firmwareVersion: 'V1.11',
+        source: 'mock',
+      });
+      await uploadBackupFile(JSON.stringify(mockFile));
+      await waitFor(() => document.body.textContent?.includes('일치하지 않습니다') ?? false);
+      expect(document.querySelector('.ssu-workspace .ny-alert--warn')).not.toBeNull();
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+
+      await uploadBackupFile('{not json');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      flushSync();
+      expect(document.querySelector('.ssu-workspace .ny-alert--warn')).not.toBeNull();
+
+      const validFile = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+        firmwareRaw: 0x0111,
+        firmwareVersion: 'V1.11',
+        source: 'webhid',
+      });
+      await uploadBackupFile(JSON.stringify(validFile));
+      await waitFor(() => document.querySelector('.ssu-workspace .ny-alert--warn') === null);
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(false);
+      expect(document.body.textContent).toContain('원본 백업 파일이 확인되어 쓰기가 열렸습니다.');
+      expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBeNull();
+      unmount(component);
+    } finally {
+      setItemSpy.mockRestore();
+      clickSpy.mockRestore();
+      if (previousCreate) Object.defineProperty(URL, 'createObjectURL', previousCreate);
+      else Reflect.deleteProperty(urlWithBlob, 'createObjectURL');
+      if (previousRevoke) Object.defineProperty(URL, 'revokeObjectURL', previousRevoke);
+      else Reflect.deleteProperty(urlWithBlob, 'revokeObjectURL');
+    }
+  }, 15000);
+
+  it('re-locks when the only saved original is deleted, clears conflicts, and restores focus', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const mockBackup = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+      firmwareRaw: 0x0111,
+      firmwareVersion: 'V1.11',
+      source: 'mock',
+      createdAt: 1700000000000,
+    });
+    window.localStorage.setItem('sunnysideup:raw-backups', JSON.stringify([mockBackup]));
+    const component = await connectReal();
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    let rows = [...document.querySelectorAll<HTMLLIElement>('.ssu-backup-row')];
+    expect(rows).toHaveLength(2);
+    const mockRow = rows.find((row) => row.textContent?.includes('가상 기기'))!;
+    const mockDelete = [...mockRow.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '삭제',
+    )!;
+    mockDelete.click();
+    flushSync();
+    await waitFor(() => document.querySelectorAll('.ssu-backup-row').length === 1);
+    await waitFor(() => document.activeElement?.closest('.ssu-backup-row') !== null);
+
+    rows = [...document.querySelectorAll<HTMLLIElement>('.ssu-backup-row')];
+    const onlyDelete = [...rows[0]!.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '삭제',
+    )!;
+    onlyDelete.click();
+    flushSync();
+    await waitFor(() => document.querySelectorAll('.ssu-backup-row').length === 0);
+    await waitFor(() => document.activeElement?.getAttribute('aria-label') === '프리셋 닫기');
+    await waitFor(() => (document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false));
+    findButton('dialog[open] button', '프리셋 닫기').click();
+    flushSync();
+    radioByLabel('4000 Hz').click();
+    flushSync();
+    expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+    expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBe('[]');
+    unmount(component);
+  }, 15000);
+
+  it('re-locks after clearing storage and reconnecting even with stale backups in memory', async () => {
+    const component = await connectReal();
+    expect(document.querySelector('.ssu-workspace .ny-alert--warn')).toBeNull();
+    hoisted.transports[0]!.emitDisconnect();
+    flushSync();
+    await waitFor(() => document.querySelector('.ssu-stage--idle') !== null);
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'sunnysideup:raw-backups') {
+          const error = new Error('storage full');
+          error.name = 'QuotaExceededError';
+          throw error;
+        }
+        return originalSetItem.call(this, key, value);
+      });
+    try {
+      findButton('.ssu-stage button', '디바이스 연결하기').click();
+      flushSync();
+      await waitFor(() => document.querySelector('.ssu-main--connected') !== null);
+      await waitFor(() => (document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false));
+      radioByLabel('4000 Hz').click();
+      flushSync();
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+      expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBeNull();
+      unmount(component);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  }, 15000);
+
+  it('still creates a readable raw backup when the source frame lacks Left Click', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const missingLeft = OP1_8K_V2_FW0111_FIXTURE.configWebHid.slice();
+    missingLeft[71] = 0x00;
+    missingLeft[72] = 0x02;
+    hoisted.transportOptions = { configFrame: missingLeft };
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    const stored = JSON.parse(window.localStorage.getItem('sunnysideup:raw-backups') ?? '[]') as Array<{
+      source?: string;
+      sha256?: string;
+    }>;
+    const expected = createRawBackup(missingLeft, {
+      firmwareRaw: 0x0111,
+      firmwareVersion: 'V1.11',
+      source: 'webhid',
+    });
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.source).toBe('webhid');
+    expect(stored[0]?.sha256).toBe(expected.sha256);
+    expect(document.querySelector('.ssu-workspace .ny-alert--warn')).toBeNull();
+    unmount(component);
+  }, 15000);
+
+  it('clears an open conflict dialog and does not store when the original backup is deleted', async () => {
+    const component = await connectReal();
+    const transport = hoisted.transports[0]!;
+    const changed = transport.getConfigFrame().slice();
+    changed[21] = 4; // device changed externally to 2000 Hz
+    transport.setFrames({ configFrame: changed });
+    radioByLabel('4000 Hz').click();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')!.click();
+    flushSync();
+    await waitFor(() => document.querySelector('dialog[open]')?.textContent?.includes('마우스 설정 변경됨') ?? false);
+    const overwriteButton = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '내 편집 내용으로 덮어쓰기',
+    )!;
+    expect(overwriteButton).not.toBeUndefined();
+
+    // Delete the only saved original while the conflict dialog is still open.
+    const row = document.querySelector<HTMLLIElement>('.ssu-backup-row')!;
+    const deleteButton = [...row.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '삭제',
+    )!;
+    deleteButton.click();
+    overwriteButton.click();
+    flushSync();
+    await waitFor(() => document.querySelector('dialog[open]') === null);
+    expect(transport.getStats().writes.store).toBe(0);
+    expect(document.body.textContent).toContain('원본 백업 저장 안 됨');
+    unmount(component);
+  }, 15000);
+
+  it('re-confirms preserved-area restore with the fresh frame hash and then restores', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const frame = OP1_8K_V2_FW0111_FIXTURE.configWebHid.slice();
+    frame[23] = 0x42;
+    const backup = {
+      ...createRawBackup(frame, {
+        firmwareRaw: 0x0111,
+        firmwareVersion: 'V1.11',
+        source: 'webhid',
+        createdAt: 1700000000000,
+      }),
+      id: 'webhid-preserved',
+    };
+    window.localStorage.setItem('sunnysideup:raw-backups', JSON.stringify([backup]));
+    const component = await connectReal();
+    const transport = hoisted.transports[0]!;
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    const firstRow = document.querySelector<HTMLLIElement>('.ssu-backup-row')!;
+    const restore = [...firstRow.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '복원',
+    )!;
+    restore.click();
+    flushSync();
+    const confirmRestoreButton = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '백업 복원',
+    )!;
+    confirmRestoreButton.click();
+    flushSync();
+    await waitFor(() =>
+      [...document.querySelectorAll('dialog[open]')].some((dialog) =>
+        dialog.textContent?.includes('보존 영역이 다른 백업') ?? false,
+      ),
+    );
+    expect(transport.getStats().writes.store).toBe(0);
+    const restoreAnyway = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '그대로 복원',
+    )!;
+    restoreAnyway.click();
+    flushSync();
+    await waitFor(() => transport.getStats().writes.store === 1);
+    await waitFor(() => document.querySelector('dialog[open]') === null);
+    expect(transport.getConfigFrame()[23]).toBe(0x42);
+    unmount(component);
+  }, 15000);
+
+  it('blocks Store when the original backup disappears during a delayed Fresh Load on Apply', async () => {
+    const gate = createConfigReceiveGate();
+    hoisted.transportOptions = gate.transportOptions;
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    const transport = hoisted.transports[0]!;
+    radioByLabel('4000 Hz').click();
+    flushSync();
+    const armed = gate.arm();
+    const apply = document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')!;
+    expect(apply.disabled).toBe(false);
+    apply.click();
+    flushSync();
+    await armed.entered;
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    armed.release();
+    flushSync();
+    await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(transport.getStats().writes.store).toBe(0);
+    expect(document.body.textContent).not.toContain('마지막 적용 결과 확인 실패');
+    expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+    unmount(component);
+  }, 15000);
+
+  it('blocks Store when the original backup disappears during a delayed Fresh Load on Conflict Overwrite', async () => {
+    const gate = createConfigReceiveGate();
+    hoisted.transportOptions = gate.transportOptions;
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    const transport = hoisted.transports[0]!;
+    const changed = transport.getConfigFrame().slice();
+    changed[21] = 4;
+    transport.setFrames({ configFrame: changed });
+    radioByLabel('4000 Hz').click();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')!.click();
+    flushSync();
+    await waitFor(
+      () =>
+        [...document.querySelectorAll('dialog[open]')].some((dialog) =>
+          dialog.textContent?.includes('마우스 설정 변경됨') ?? false,
+        ),
+    );
+    const overwrite = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '내 편집 내용으로 덮어쓰기',
+    )!;
+    const armed = gate.arm();
+    overwrite.click();
+    flushSync();
+    await armed.entered;
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    armed.release();
+    flushSync();
+    await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+    await waitFor(() => document.querySelector('dialog[open]') === null);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(transport.getStats().writes.store).toBe(0);
+    expect(document.body.textContent).not.toContain('마지막 적용 결과 확인 실패');
+    unmount(component);
+  }, 15000);
+
+  it('blocks Store when the original backup disappears during a delayed Fresh Load on Restore', async () => {
+    const gate = createConfigReceiveGate();
+    hoisted.transportOptions = gate.transportOptions;
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    const transport = hoisted.transports[0]!;
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    const row = document.querySelector<HTMLLIElement>('.ssu-backup-row')!;
+    const restore = [...row.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '복원',
+    )!;
+    restore.click();
+    flushSync();
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '백업 복원',
+    )!;
+    const armed = gate.arm();
+    confirm.click();
+    flushSync();
+    await armed.entered;
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    armed.release();
+    flushSync();
+    await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(transport.getStats().writes.store).toBe(0);
+    expect(document.body.textContent).not.toContain('마지막 적용 결과 확인 실패');
+    unmount(component);
+  }, 15000);
+
+  it('ignores a delayed backup file verification result from a previous session', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'sunnysideup:raw-backups') {
+          const error = new Error('storage full');
+          error.name = 'QuotaExceededError';
+          throw error;
+        }
+        return originalSetItem.call(this, key, value);
+      });
+    try {
+      const component = await connectReal();
+      await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+      const backup = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+        firmwareRaw: 0x0111,
+        firmwareVersion: 'V1.11',
+        source: 'webhid',
+      });
+      let resolveText!: (value: string) => void;
+      const deferredText = new Promise<string>((resolve) => {
+        resolveText = resolve;
+      });
+      const input = document.querySelector<HTMLInputElement>('.ssu-workspace input[type="file"]')!;
+      const file = new File(['placeholder'], 'backup.json', { type: 'application/json' });
+      Object.defineProperty(file, 'text', {
+        configurable: true,
+        value: () => deferredText,
+      });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      hoisted.transports[0]!.emitDisconnect();
+      flushSync();
+      await waitFor(() => document.querySelector('.ssu-stage--idle') !== null);
+      findButton('.ssu-stage button', '디바이스 연결하기').click();
+      flushSync();
+      await waitFor(() => document.querySelector('.ssu-main--connected') !== null);
+      await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+      expect(hoisted.transports).toHaveLength(2);
+
+      resolveText(JSON.stringify(backup));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      flushSync();
+      expect(document.querySelector('.ssu-workspace .ny-alert--warn')).not.toBeNull();
+      expect(document.body.textContent).not.toContain('원본 백업 파일이 확인되어 쓰기가 열렸습니다.');
+      radioByLabel('4000 Hz').click();
+      flushSync();
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+      expect(hoisted.transports[1]!.getStats().writes.store).toBe(0);
+      unmount(component);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  }, 15000);
+
+  it('re-locks on a storage event deletion and blocks apply if storage disappears right before write', async () => {
+    const component = await connectReal();
+    const transport = hoisted.transports[0]!;
+    radioByLabel('4000 Hz').click();
+    flushSync();
+
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    flushSync();
+    await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+    expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+    expect(transport.getStats().writes.store).toBe(0);
+
+    findButton('.ssu-workspace button', '저장소 다시 시도').click();
+    flushSync();
+    await waitFor(() => document.querySelector('.ssu-workspace .ny-alert--warn') === null);
+    const readyApply = document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn');
+    expect(readyApply?.disabled).toBe(false);
+
+    // Remove without storage event: the pre-write recheck must still block.
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    readyApply!.click();
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(transport.getStats().writes.store).toBe(0);
+    expect(document.querySelector('.ssu-workspace .ny-alert--warn')).not.toBeNull();
+    expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
+    expect(document.body.textContent).toContain('원본 백업 저장 안 됨');
+    unmount(component);
+  }, 15000);
+
+  it('protects the active session original from automatic pruning at 20 backups', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const component = await connectReal();
+    const transport = hoisted.transports[0]!;
+    const base = OP1_8K_V2_FW0111_FIXTURE.configWebHid;
+    const make = (byte: number, createdAt: number, id: string): RawBackupV1 => {
+      const frame = base.slice();
+      frame[200] = byte;
+      return {
+        ...createRawBackup(frame, {
+          firmwareRaw: 0x0111,
+          firmwareVersion: 'V1.11',
+          source: 'webhid',
+          createdAt,
+        }),
+        id,
+      };
+    };
+    const groupOldest = make(1, 1000, 'group-oldest');
+    const activeOriginal: RawBackupV1 = {
+      ...createRawBackup(base, {
+        firmwareRaw: 0x0111,
+        firmwareVersion: 'V1.11',
+        source: 'webhid',
+        createdAt: 1500,
+      }),
+      id: 'active-original',
+    };
+    const fillers: RawBackupV1[] = [];
+    for (let index = 0; index < 18; index += 1) {
+      fillers.push(make(2 + index, 2000 + index, `filler-${index}`));
+    }
+    const twenty = [groupOldest, activeOriginal, ...fillers];
+    expect(twenty).toHaveLength(20);
+    window.localStorage.setItem('sunnysideup:raw-backups', JSON.stringify(twenty));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    flushSync();
+    expect(document.querySelector('.ssu-workspace .ny-alert--warn')).toBeNull();
+
+    radioByLabel('4000 Hz').click();
+    flushSync();
+    const apply = document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')!;
+    expect(apply.disabled).toBe(false);
+    apply.click();
+    flushSync();
+    await waitFor(() => transport.getStats().writes.store === 1);
+    await waitFor(() => {
+      const stored = JSON.parse(
+        window.localStorage.getItem('sunnysideup:raw-backups') ?? '[]',
+      ) as Array<{ sha256?: string }>;
+      return (
+        stored.length === 20 &&
+        stored.some((item) => item.sha256 === activeOriginal.sha256) &&
+        !stored.some((item) => item.sha256 === fillers[0]?.sha256)
+      );
+    });
+    expect(document.querySelector('.ssu-workspace .ny-alert--warn')).toBeNull();
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    flushSync();
+    radioByLabel('2000 Hz').click();
+    flushSync();
+    const applyAgain = document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')!;
+    expect(applyAgain.disabled).toBe(false);
+    applyAgain.click();
+    flushSync();
+    await waitFor(() => transport.getStats().writes.store === 2);
+    expect(document.querySelector('.ssu-workspace .ny-alert--warn')).toBeNull();
+    unmount(component);
+  }, 15000);
+
+  it('enables and runs factory reset on real WebHID with a secured backup and shows reloaded-unverified notice', async () => {
+    hoisted.useFakeWebHid = true;
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    document.getElementById('device-menu-trigger')!.click();
+    flushSync();
+    await waitFor(() => document.querySelector<HTMLDivElement>('#device-menu')?.hidden === false);
+    const factoryItem = [
+      ...document.querySelectorAll<HTMLButtonElement>('#device-menu button'),
+    ].find((button) => button.textContent?.includes('공장 초기화'))!;
+    expect(factoryItem.disabled).toBe(false);
+    factoryItem.click();
+    flushSync();
+    await waitFor(() =>
+      [...document.querySelectorAll('dialog[open]')].some((dialog) =>
+        dialog.textContent?.includes('공장 초기화'),
+      ),
+    );
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '공장 초기화',
+    )!;
+    confirm.click();
+    flushSync();
+    await waitFor(() => hoisted.webHidResets.length === 1);
+    const resetPayload = hoisted.webHidResets[0]!;
+    expect(resetPayload).toHaveLength(63);
+    expect(resetPayload[0]).toBe(0x13);
+    expect([...resetPayload.slice(1)].every((byte) => byte === 0)).toBe(true);
+    await waitFor(
+      () =>
+        [...document.querySelectorAll('.ny-toast')].some((toast) =>
+          toast.textContent?.includes('초기화 명령 전송 후 설정 다시 읽음'),
+        ),
+    );
+    expect(document.body.textContent).not.toContain('마지막 적용 결과 확인 실패');
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    unmount(component);
+  }, 15000);
+
+  it('disables and blocks real factory reset while the original backup is not secured', async () => {
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'sunnysideup:raw-backups') {
+          const error = new Error('storage full');
+          error.name = 'QuotaExceededError';
+          throw error;
+        }
+        return originalSetItem.call(this, key, value);
+      });
+    try {
+      const component = await connectReal();
+      await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+      document.getElementById('device-menu-trigger')!.click();
+      flushSync();
+      await waitFor(() => document.querySelector<HTMLDivElement>('#device-menu')?.hidden === false);
+      const factoryItem = [
+        ...document.querySelectorAll<HTMLButtonElement>('#device-menu button'),
+      ].find((button) => button.textContent?.includes('공장 초기화'))!;
+      expect(factoryItem.disabled).toBe(true);
+      factoryItem.click();
+      flushSync();
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(hoisted.transports[0]!.getStats().writes.reset).toBe(0);
+      unmount(component);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  }, 15000);
+
+  it('closes the factory reset dialog when the original backup is removed via storage event', async () => {
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    document.getElementById('device-menu-trigger')!.click();
+    flushSync();
+    await waitFor(() => document.querySelector<HTMLDivElement>('#device-menu')?.hidden === false);
+    const factoryItem = [
+      ...document.querySelectorAll<HTMLButtonElement>('#device-menu button'),
+    ].find((button) => button.textContent?.includes('공장 초기화'))!;
+    factoryItem.click();
+    flushSync();
+    await waitFor(() =>
+      [...document.querySelectorAll('dialog[open]')].some((dialog) =>
+        dialog.textContent?.includes('공장 초기화'),
+      ),
+    );
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    flushSync();
+    await waitFor(() => document.querySelector('dialog[open]') === null);
+    expect(document.body.textContent).toContain('원본 백업 저장 안 됨');
+    expect(hoisted.transports[0]!.getStats().writes.reset).toBe(0);
+    unmount(component);
+  }, 15000);
+
+  it('blocks factory reset via onBeforeRealCommit when the original disappears while waiting for the Web Lock', async () => {
+    const component = await connectReal();
+    await waitFor(() => window.localStorage.getItem('sunnysideup:raw-backups') !== null);
+    document.getElementById('device-menu-trigger')!.click();
+    flushSync();
+    await waitFor(() => document.querySelector<HTMLDivElement>('#device-menu')?.hidden === false);
+    const factoryItem = [
+      ...document.querySelectorAll<HTMLButtonElement>('#device-menu button'),
+    ].find((button) => button.textContent?.includes('공장 초기화'))!;
+    factoryItem.click();
+    flushSync();
+    await waitFor(() =>
+      [...document.querySelectorAll('dialog[open]')].some((dialog) =>
+        dialog.textContent?.includes('공장 초기화'),
+      ),
+    );
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    hoisted.holdNextLock = true;
+    hoisted.lockEntered = () => markEntered();
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
+      (button) => button.textContent?.trim() === '공장 초기화',
+    )!;
+    confirm.click();
+    flushSync();
+    await entered;
+    window.localStorage.removeItem('sunnysideup:raw-backups');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sunnysideup:raw-backups' }));
+    flushSync();
+    const release = hoisted.lockRelease;
+    hoisted.lockRelease = null;
+    release?.();
+    await waitFor(() => document.body.textContent?.includes('원본 백업 저장 안 됨') ?? false);
+    await waitFor(() =>
+      [...document.querySelectorAll('.ny-toast')].some((toast) =>
+        toast.textContent?.includes('원본 백업 저장 안 됨'),
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    flushSync();
+    expect(hoisted.transports[0]!.getStats().writes.reset).toBe(0);
+    expect(document.body.textContent).not.toContain('마지막 적용 결과 확인 실패');
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    unmount(component);
+  }, 15000);
+
+  it('marks legacy mock and source-missing backups and blocks restoring them on a real session', async () => {
+    const { createRawBackup, OP1_8K_V2_FW0111_FIXTURE } = await import('libyolk');
+    const mockBackup = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+      firmwareRaw: 0x0111,
+      firmwareVersion: 'V1.11',
+      source: 'mock',
+      createdAt: 1700000000000,
+    });
+    const missingSource = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+      firmwareRaw: 0x0111,
+      firmwareVersion: 'V1.11',
+      createdAt: 1700000000001,
+    });
+    window.localStorage.setItem(
+      'sunnysideup:raw-backups',
+      JSON.stringify([mockBackup, missingSource]),
+    );
+    const component = await connectReal();
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    const mockRow = document
+      .querySelector('[data-backup-source="mock"]')
+      ?.closest<HTMLLIElement>('.ssu-backup-row');
+    const unknownRow = document
+      .querySelector('[data-backup-source="unknown"]')
+      ?.closest<HTMLLIElement>('.ssu-backup-row');
+    expect(mockRow).not.toBeNull();
+    expect(unknownRow).not.toBeNull();
+    expect(mockRow?.textContent).toContain('가상 기기');
+    expect(unknownRow?.textContent).toContain('출처 미확인');
+    for (const row of [mockRow, unknownRow]) {
+      const restore = [...(row?.querySelectorAll('button') ?? [])].find(
+        (button) => button.textContent?.trim() === '복원',
+      );
+      expect(restore?.disabled).toBe(true);
+      expect(restore?.title).toContain('실물 기기에는 실물 기기 백업만 복원할 수 있습니다.');
+    }
     unmount(component);
   }, 15000);
 });

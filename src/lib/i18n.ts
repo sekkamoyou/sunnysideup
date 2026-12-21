@@ -688,11 +688,45 @@ const entries = {
   'preset.backupsListAria': ['기기 백업 목록', 'Device backup list'],
   'preset.noTimestamp': ['시각 정보 없음', 'No timestamp'],
   'preset.backupMeta': ['{date} · 펌웨어 {fw}', '{date} · Firmware {fw}'],
+  'preset.sourceHardware': ['실물 기기', 'Hardware'],
+  'preset.sourceVirtual': ['가상 기기', 'Virtual'],
+  'preset.sourceUnknown': ['출처 미확인', 'Unknown source'],
   'preset.download': ['다운로드', 'Download'],
   'preset.restore': ['복원', 'Restore'],
+  'preset.restoreSourceBlocked': [
+    '실물 기기에는 실물 기기 백업만 복원할 수 있습니다.',
+    'Only hardware backups can be restored to real hardware.',
+  ],
+  'preset.deleteBackupAria': [
+    '{fw} · {source} · {stamp} · {sha} 백업 삭제',
+    'Delete {fw} · {source} · {stamp} · {sha} backup',
+  ],
 
   'app.apply': ['마우스에 적용', 'Apply to mouse'],
   'app.applying': ['적용하는 중', 'Applying'],
+  'app.backupNotSecuredTitle': ['원본 백업 저장 안 됨', 'Original backup not saved'],
+  'app.backupNotSecuredBody': [
+    '원본 백업을 브라우저에 보관하지 못해 마우스 쓰기를 막았습니다. 저장을 다시 시도하거나 내려받은 백업 파일을 확인하세요.',
+    'The original backup could not be saved in the browser, so mouse writes are locked. Retry saving or verify the downloaded backup file.',
+  ],
+  'app.downloadOriginalBackup': ['원본 백업 다운로드', 'Download original backup'],
+  'app.retryBackupSave': ['저장소 다시 시도', 'Retry storage save'],
+  'app.verifyBackupFile': ['백업 파일 확인', 'Verify backup file'],
+  'app.toast.originalBackupSaved': ['원본 백업 저장됨', 'Original backup saved'],
+  'app.toast.originalBackupDownloaded': [
+    '원본 백업 다운로드를 요청했습니다. 저장한 파일을 확인하면 쓰기가 열립니다.',
+    'Requested original backup download. Verify the saved file to unlock writes.',
+  ],
+  'app.toast.originalBackupVerified': [
+    '원본 백업 파일이 확인되어 쓰기가 열렸습니다.',
+    'Original backup file verified. Writes are now unlocked.',
+  ],
+  'app.toast.backupFileMismatch': [
+    '백업 파일이 현재 연결의 원본과 일치하지 않습니다.',
+    'The backup file does not match this connection’s original.',
+  ],
+  'app.toast.backupDeleted': ['백업 삭제됨', 'Backup deleted'],
+  'app.backupDeleteFailed': ['백업 삭제 실패', 'Could not delete the backup'],
   'app.commitUnknownTitle': ['마지막 적용 결과 확인 실패', 'Could not confirm the last apply'],
   'app.commitUnknownBody': [
     '마우스 상태가 바뀌었을 수 있습니다. 설정을 더 바꾸기 전에 마우스에서 다시 읽어 실제 값을 확인하세요.',

@@ -66,16 +66,16 @@ afterEach(() => {
 });
 
 describe('SunnySideUp Phase 2 store integration', () => {
-  it('defaults real WebHID sessions to config-write and keeps factory reset disabled', async () => {
+  it('defaults real WebHID sessions to factory-reset scope and enables factory reset', async () => {
     const transport = createMockOp1Transport({ writeScope: 'factory-reset' });
     const { adapters } = harness({ realFactories: [() => transport] });
     const store = new SunnySessionStore(adapters, { tuning: FAST });
     const snapshot = await store.connectReal();
     expect(snapshot?.source).toBe('webhid');
-    expect(snapshot?.writeScope).toBe('config-write');
-    expect(snapshot?.capabilities?.writeScope).toBe('config-write');
+    expect(snapshot?.writeScope).toBe('factory-reset');
+    expect(snapshot?.capabilities?.writeScope).toBe('factory-reset');
     expect(snapshot?.capabilities?.writeEnabled).toBe(true);
-    expect(snapshot?.capabilities?.factoryResetEnabled).toBe(false);
+    expect(snapshot?.capabilities?.factoryResetEnabled).toBe(true);
 
     const baseFrame = snapshot!.mirror!.canonicalFrame.slice();
     const applied = await store.applyConfig({ pollingHz: 4000 }, { baseFrame });
@@ -93,8 +93,10 @@ describe('SunnySideUp Phase 2 store integration', () => {
     expect(restored.outcome).toBe('verified');
     expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(8000);
 
-    await expect(store.factoryReset()).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
-    expect(transport.getStats().writes.reset).toBe(0);
+    const reset = await store.factoryReset();
+    expect(reset.outcome).toBe('verified');
+    expect(transport.getStats().writes.reset).toBe(1);
+    expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(1000);
   });
 
   it('preserves conflict and verification safeguards on config-write real sessions', async () => {
@@ -102,6 +104,8 @@ describe('SunnySideUp Phase 2 store integration', () => {
     const { adapters } = harness({ realFactories: [() => transport] });
     const store = new SunnySessionStore(adapters, { tuning: FAST });
     const connected = await store.connectReal();
+    expect(connected?.writeScope).toBe('config-write');
+    expect(connected?.capabilities?.factoryResetEnabled).toBe(false);
     const baseFrame = connected!.mirror!.canonicalFrame.slice();
     const deviceFrame = transport.getConfigFrame();
     deviceFrame[21] = 0x02;
@@ -124,6 +128,8 @@ describe('SunnySideUp Phase 2 store integration', () => {
     expect(applied.outcome).toBe('verified');
     expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(2000);
     expect(transport.getStats().writes.store).toBe(1);
+    await expect(store.factoryReset()).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+    expect(transport.getStats().writes.reset).toBe(0);
   });
 
   it('keeps real read-only and unknown-firmware fallbacks guarded even with config-write scope', async () => {

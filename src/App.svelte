@@ -3,10 +3,12 @@
   import { onMount } from 'svelte';
   import { CircleExclamationPoint as CircleAlert, X } from '@lucide/svelte';
   import {
+    YolkError,
     createMouseProfile,
     encodeConfigPatch,
     isYolkError,
     parseMouseProfile,
+    parseRawBackup,
     type ConfigPatch,
     type DecodedConfig,
     type MouseProfileV1,
@@ -18,15 +20,21 @@
   import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme.js';
   import { readPendingCommit, type PendingCommitView } from './lib/pending-commit.js';
   import {
-    addBackupIfMissing,
+    RAW_BACKUPS_KEY,
+    addBackupIfMissingLocked,
     createBackupFromSnapshot,
+    deleteRawBackupLocked,
+    describeStorageError,
     formatRawFirmwareVersion,
     readProfileList,
     readRawBackupList,
     removeProfileAt,
+    withRawBackupStorageLock,
     writeProfileList,
     writeRawBackupList,
+    type RawBackupProtectMatch,
   } from './lib/backup-store.js';
+  import { getLocalStorage } from './lib/storage.js';
   import {
     applyErrorToastMessage,
     factoryResetOutcomeNotice,
@@ -61,6 +69,7 @@
   }
 
   interface ConflictState {
+    readonly sessionKey: string;
     readonly conflictFields: readonly string[];
     readonly freshSha256: string;
     readonly patch: ConfigPatch;
@@ -72,10 +81,19 @@
     readonly backup: RawBackupV1;
     readonly mode: 'restore' | 'preserved';
     readonly offsets: readonly number[];
+    readonly freshSha256?: string;
+  }
+
+  interface InitialBackupDevice {
+    readonly vendorId: number;
+    readonly productId: number;
+    readonly firmwareRaw: number;
   }
 
   const SOLID_KEY = 'sunnysideup:solid';
-  const sessionStore = new SunnySessionStore(browserAdapters);
+  const sessionStore = new SunnySessionStore(browserAdapters, {
+    onBeforeRealCommit: () => guardInitialBackupBeforeCommit(),
+  });
   const snapshotStore = new SnapshotStore();
 
   let viewState = $state<SunnyStoreState>(sessionStore.getState());
@@ -85,6 +103,15 @@
   let pendingView = $state<PendingCommitView | null>(null);
   let profiles = $state<MouseProfileV1[]>([]);
   let backups = $state<RawBackupV1[]>([]);
+  let initialBackupSecured = $state(false);
+  let initialBackup: RawBackupV1 | null = null;
+  let initialBackupSha256: string | null = null;
+  let initialBackupDevice: InitialBackupDevice | null = null;
+  let initialBackupSessionKey = '';
+  let verifiedInitialBackupSha: string | null = null;
+  let initialBackupFileInput: HTMLInputElement | null = $state(null);
+  let sessionGeneration = 0;
+  let backupVerifyGeneration = 0;
   let storageError = $state<string | null>(null);
   let draft = $state<DriverDraft | null>(null);
   let activeTab = $state<SectionTab>('performance');
@@ -178,10 +205,124 @@
     return `${snapshot.source}:${snapshot.generation}:${mirror.generation}:${(hash >>> 0).toString(16)}`;
   });
 
-  const canApply = $derived(writeEnabled && !applyInFlight && !(snapshot?.commitUnknown ?? false) && !busy);
+  const initialBackupBlocked = $derived(
+    connected && source === 'webhid' && !initialBackupSecured,
+  );
+  const canApply = $derived(
+    writeEnabled &&
+      !applyInFlight &&
+      !(snapshot?.commitUnknown ?? false) &&
+      !busy &&
+      !initialBackupBlocked,
+  );
+  const canFactoryReset = $derived(
+    connected &&
+      capabilities?.factoryResetEnabled === true &&
+      !applyInFlight &&
+      !(snapshot?.commitUnknown ?? false) &&
+      !busy &&
+      !initialBackupBlocked,
+  );
   const deviceDiffers = $derived(
     draft && decoded ? buildPatchFromDraft(decoded, draft).changes.length > 0 : false,
   );
+
+  function currentSessionKey(): string {
+    return `${source ?? snapshot?.source ?? 'unknown'}:${snapshot?.generation ?? -1}`;
+  }
+
+  function backupMatchesInitial(backup: RawBackupV1, targetSha: string): boolean {
+    const device = initialBackupDevice;
+    if (!device) return false;
+    return (
+      backup.source === 'webhid' &&
+      backup.vendorId === device.vendorId &&
+      backup.productId === device.productId &&
+      backup.firmwareRaw === device.firmwareRaw &&
+      backup.sha256 === targetSha
+    );
+  }
+
+  function recomputeInitialBackupSecured(): boolean {
+    let secured = false;
+    if (connected && source === 'webhid') {
+      const expectedSha = initialBackupSha256;
+      const device = initialBackupDevice;
+      if (expectedSha !== null && device !== null) {
+        if (verifiedInitialBackupSha === expectedSha) {
+          secured = true;
+        } else {
+          const read = readRawBackupList();
+          secured = read.items.some((item) => backupMatchesInitial(item, expectedSha));
+        }
+      }
+    } else {
+      secured = true;
+    }
+    initialBackupSecured = secured;
+    if (!secured) {
+      conflictState = null;
+      factoryOpen = false;
+    }
+    return secured;
+  }
+
+  function recheckInitialBackupSecured(): boolean {
+    return recomputeInitialBackupSecured();
+  }
+
+  function ensureInitialBackupReadyForRealWrite(): boolean {
+    if (source !== 'webhid') return true;
+    if (recheckInitialBackupSecured()) return true;
+    addToast('warn', t('app.backupNotSecuredTitle'));
+    return false;
+  }
+
+  function guardInitialBackupBeforeCommit(): void {
+    if (recheckInitialBackupSecured()) return;
+    conflictState = null;
+    throw new YolkError('UNSUPPORTED_WRITE', 'Initial backup is not secured', {
+      reason: 'initial-backup-not-secured',
+    });
+  }
+
+  function handleCommitGuardError(error: unknown): boolean {
+    if (
+      isYolkError(error) &&
+      error.code === 'UNSUPPORTED_WRITE' &&
+      error.details?.['reason'] === 'initial-backup-not-secured'
+    ) {
+      recheckInitialBackupSecured();
+      conflictState = null;
+      addToast('warn', t('app.backupNotSecuredTitle'));
+      return true;
+    }
+    return false;
+  }
+
+  function bumpSessionLifecycle(): void {
+    sessionGeneration += 1;
+    backupVerifyGeneration += 1;
+  }
+
+  function currentOriginalProtectMatch(): RawBackupProtectMatch | undefined {
+    if (!connected || source !== 'webhid') return undefined;
+    if (!initialBackupDevice || initialBackupSha256 === null) return undefined;
+    return {
+      source: 'webhid',
+      firmwareRaw: initialBackupDevice.firmwareRaw,
+      sha256: initialBackupSha256,
+    };
+  }
+
+  function resetInitialBackupTracking(): void {
+    initialBackupSessionKey = '';
+    initialBackup = null;
+    initialBackupSha256 = null;
+    initialBackupDevice = null;
+    verifiedInitialBackupSha = null;
+    initialBackupSecured = false;
+  }
 
   $effect(() => {
     applyTheme(theme);
@@ -243,27 +384,99 @@
     const snap = snapshot;
     const mir = mirror;
     const fw = snap?.firmware ?? null;
-    if (!snap || !mir || !fw || !connected) return;
-    if (snap.source !== 'webhid' && snap.source !== 'mock') return;
+    if (!connected || !snap || !mir || !fw) {
+      lastAutoBackupKey = '';
+      if (initialBackupSessionKey !== '') resetInitialBackupTracking();
+      return;
+    }
+    // Automatic backups are for real hardware only; virtual fixtures never fill browser storage.
+    if (snap.source !== 'webhid') {
+      lastAutoBackupKey = '';
+      if (initialBackupSessionKey !== '') resetInitialBackupTracking();
+      initialBackupSecured = true;
+      return;
+    }
+    const sessionKey = `${snap.source}:${snap.generation}`;
+    const isInitial = initialBackupSessionKey !== sessionKey;
     const key = `${snap.source}:${fw.firmwareRaw}:${mirrorKey}`;
-    if (key === lastAutoBackupKey) return;
+    if (!isInitial && key === lastAutoBackupKey) return;
     lastAutoBackupKey = key;
+
     const candidate = createBackupFromSnapshot({
       source: snap.source,
       firmwareRaw: fw.firmwareRaw,
       canonicalFrame: mir.canonicalFrame,
     });
-    if (!candidate) return;
-    const merged = addBackupIfMissing(backups, candidate);
-    if (!merged.added) return;
-    const write = writeRawBackupList(merged.backups);
-    if (write.ok) {
-      backups = [...merged.backups];
-      storageError = null;
-    } else {
-      storageError = write.error;
-      addToast('danger', write.error ?? t('app.toast.backupSaveFailed'));
+    if (isInitial) {
+      initialBackupSessionKey = sessionKey;
+      verifiedInitialBackupSha = null;
+      initialBackup = candidate;
+      initialBackupSha256 = candidate?.sha256 ?? null;
+      const device = snap.device;
+      initialBackupDevice = device
+        ? { vendorId: device.vendorId, productId: device.productId, firmwareRaw: fw.firmwareRaw }
+        : { vendorId: candidate?.vendorId ?? -1, productId: candidate?.productId ?? -1, firmwareRaw: fw.firmwareRaw };
+      initialBackupSecured = false;
+      const initialRead = readRawBackupList();
+      backups = [...initialRead.items];
+      if (initialRead.error) storageError = initialRead.error;
+      if (!candidate) {
+        // Creation failed: stay locked and keep the warning banner visible.
+        return;
+      }
+      void saveBackupCandidateWithLock(candidate, sessionGeneration);
+      return;
     }
+    // Later frames in the same session may add backups, but never decide initial security.
+    if (!candidate) return;
+    void saveBackupCandidateWithLock(candidate, sessionGeneration);
+  });
+
+  async function saveBackupCandidateWithLock(
+    candidate: RawBackupV1,
+    lifecycleAtStart: number,
+  ): Promise<void> {
+    const protection = currentOriginalProtectMatch();
+    let stored;
+    try {
+      stored = await addBackupIfMissingLocked(
+        [],
+        candidate,
+        getLocalStorage(),
+        protection ? { protectMatch: protection } : {},
+      );
+    } catch (error) {
+      stored = {
+        backups: [] as readonly RawBackupV1[],
+        added: false,
+        ok: false,
+        error: describeStorageError(error),
+      };
+    }
+    if (sessionGeneration !== lifecycleAtStart) return;
+    if (!stored.ok) {
+      storageError = stored.error;
+      addToast('danger', stored.error ?? t('app.toast.backupSaveFailed'));
+      recheckInitialBackupSecured();
+      return;
+    }
+    const afterRead = readRawBackupList();
+    backups = [...afterRead.items];
+    storageError = afterRead.error;
+    recheckInitialBackupSecured();
+  }
+
+  $effect(() => {
+    if (conflictState === null) return;
+    const sessionKey = connected && snapshot ? currentSessionKey() : null;
+    if (initialBackupBlocked || sessionKey === null || conflictState.sessionKey !== sessionKey) {
+      conflictState = null;
+    }
+  });
+
+  $effect(() => {
+    if (!factoryOpen) return;
+    if (!connected || initialBackupBlocked) factoryOpen = false;
   });
 
   onMount(() => {
@@ -278,7 +491,22 @@
     profiles = [...profileRead.items];
     if (profileRead.error) storageError = storageError ?? profileRead.error;
 
+    let lastSubscribedSession: unknown = null;
+    let lastSubscribedReady = false;
     const unsubscribeSession = sessionStore.subscribe((next) => {
+      const active = sessionStore.activeSession;
+      const ready =
+        active !== null &&
+        next.session !== null &&
+        next.session.status === 'ready' &&
+        !next.session.poisoned &&
+        next.phase !== 'disconnected' &&
+        next.phase !== 'error';
+      if (active !== lastSubscribedSession || ready !== lastSubscribedReady) {
+        lastSubscribedSession = active;
+        lastSubscribedReady = ready;
+        bumpSessionLifecycle();
+      }
       viewState = next;
       pendingView = readPendingCommit();
     });
@@ -292,6 +520,14 @@
       }
     };
     window.addEventListener('beforeunload', beforeUnloadHandler);
+    const onStorageChange = (event: StorageEvent): void => {
+      if (event.key !== null && event.key !== RAW_BACKUPS_KEY) return;
+      const read = readRawBackupList();
+      backups = [...read.items];
+      storageError = read.error;
+      if (connected && source === 'webhid') recheckInitialBackupSecured();
+    };
+    window.addEventListener('storage', onStorageChange);
 
     // Test/development-only entry for the virtual fixture device; not exposed in the main UI.
     let virtualRequested = false;
@@ -312,6 +548,7 @@
       toastHovered.clear();
       toastFocused.clear();
       if (beforeUnloadHandler) window.removeEventListener('beforeunload', beforeUnloadHandler);
+      window.removeEventListener('storage', onStorageChange);
       unsubscribeSession();
       unsubscribeSnapshots();
       void sessionStore.destroy();
@@ -444,11 +681,19 @@
 
   async function startVirtual(): Promise<void> {
     if (busy) return;
+    bumpSessionLifecycle();
+    conflictState = null;
+    restoreConfirm = null;
+    factoryOpen = false;
     await sessionStore.startVirtual();
   }
 
   async function connectReal(): Promise<void> {
     if (busy) return;
+    bumpSessionLifecycle();
+    conflictState = null;
+    restoreConfirm = null;
+    factoryOpen = false;
     await sessionStore.connectReal();
   }
 
@@ -474,6 +719,10 @@
   async function doDisconnect(): Promise<void> {
     if (busy || !snapshot) return;
     suppressDisconnectNotice = true;
+    bumpSessionLifecycle();
+    conflictState = null;
+    restoreConfirm = null;
+    factoryOpen = false;
     selectedSlot = 0;
     selectedStage = 0;
     activeTab = 'performance';
@@ -560,7 +809,9 @@
   }
 
   async function handleApply(): Promise<void> {
-    if (!canApply || !draft || !decoded || !mirror || !snapshot) return;
+    if (!draft || !decoded || !mirror || !snapshot) return;
+    if (!ensureInitialBackupReadyForRealWrite()) return;
+    if (!canApply) return;
     const built = buildPatchFromDraft(decoded, draft);
     if (built.changes.length === 0) return;
     const sessionBefore = sessionStore.activeSession;
@@ -595,6 +846,7 @@
         addToast('warn', t('app.toast.sessionChangedApplyStopped'));
         return;
       }
+      if (handleCommitGuardError(error)) return;
       if (isYolkError(error) && error.code === 'CONFLICT') {
         const details = error.details ?? {};
         const conflictFields = Array.isArray(details['conflictFields'])
@@ -602,6 +854,7 @@
           : [];
         const freshSha256 = typeof details['freshSha256'] === 'string' ? details['freshSha256'] : '';
         conflictState = {
+          sessionKey: currentSessionKey(),
           conflictFields,
           freshSha256,
           patch: built.patch,
@@ -626,6 +879,9 @@
   }
 
   async function conflictOverwrite(): Promise<void> {
+    if (!snapshot) return;
+    if (!ensureInitialBackupReadyForRealWrite()) return;
+    if (!canApply) return;
     const current = conflictState;
     conflictState = null;
     if (!current || applyInFlight) return;
@@ -651,6 +907,7 @@
         addToast('warn', t('app.toast.sessionChangedApplyStopped'));
         return;
       }
+      if (handleCommitGuardError(error)) return;
       if (isYolkError(error) && error.code === 'CONFLICT') {
         const details = error.details ?? {};
         const conflictFields = Array.isArray(details['conflictFields'])
@@ -658,6 +915,7 @@
           : [];
         const freshSha256 = typeof details['freshSha256'] === 'string' ? details['freshSha256'] : '';
         conflictState = {
+          sessionKey: currentSessionKey(),
           conflictFields,
           freshSha256,
           patch: current.patch,
@@ -673,13 +931,15 @@
   }
 
   function requestFactoryReset(): void {
-    if (source !== 'mock' || capabilities?.factoryResetEnabled !== true) return;
+    if (!canFactoryReset) return;
+    if (source === 'webhid' && !ensureInitialBackupReadyForRealWrite()) return;
     factoryOpen = true;
   }
 
   async function confirmFactoryReset(): Promise<void> {
     factoryOpen = false;
-    if (source !== 'mock' || capabilities?.factoryResetEnabled !== true || applyInFlight) return;
+    if (!canFactoryReset) return;
+    if (source === 'webhid' && !ensureInitialBackupReadyForRealWrite()) return;
     const sessionBefore = sessionStore.activeSession;
     const generationBefore = viewState.session?.generation ?? -1;
     applyInFlight = true;
@@ -692,6 +952,11 @@
       const notice = factoryResetOutcomeNotice(result);
       addToast(notice.tone, notice.message);
     } catch (error) {
+      if (!sameSession(sessionBefore, generationBefore)) {
+        addToast('warn', t('app.toast.sessionChangedReset'));
+        return;
+      }
+      if (handleCommitGuardError(error)) return;
       addToast('danger', applyErrorToastMessage(error));
     } finally {
       applyInFlight = false;
@@ -699,6 +964,12 @@
   }
 
   function requestRestore(backup: RawBackupV1): void {
+    // `source` is self-declared metadata (misuse guard, not cryptographic proof):
+    // real hardware accepts only backups marked source === 'webhid'.
+    if (source === 'webhid' && backup.source !== 'webhid') {
+      addToast('warn', t('preset.restoreSourceBlocked'));
+      return;
+    }
     profileOpen = false;
     restoreConfirm = { backup, mode: 'restore', offsets: [] };
   }
@@ -706,13 +977,22 @@
   async function confirmRestore(): Promise<void> {
     const current = restoreConfirm;
     restoreConfirm = null;
-    if (!current || !canApply) return;
+    if (!current) return;
+    if (source === 'webhid' && current.backup.source !== 'webhid') {
+      addToast('warn', t('preset.restoreSourceBlocked'));
+      return;
+    }
+    if (!ensureInitialBackupReadyForRealWrite()) return;
+    if (!canApply) return;
     const sessionBefore = sessionStore.activeSession;
     const generationBefore = viewState.session?.generation ?? -1;
     applyInFlight = true;
     try {
       const result = await sessionStore.restoreRawBackup(current.backup, {
         allowPreservedDiff: current.mode === 'preserved',
+        ...(current.mode === 'preserved'
+          ? { expectedFreshSha256: current.freshSha256 ?? '' }
+          : {}),
       });
       if (!sameSession(sessionBefore, generationBefore)) {
         addToast('warn', t('app.toast.sessionChangedRestore'));
@@ -725,6 +1005,7 @@
         addToast('warn', t('app.toast.sessionChangedRestoreStopped'));
         return;
       }
+      if (handleCommitGuardError(error)) return;
       if (
         isYolkError(error) &&
         error.code === 'CONFLICT' &&
@@ -734,7 +1015,9 @@
         const offsets = Array.isArray(rawOffsets)
           ? rawOffsets.filter((value): value is number => typeof value === 'number')
           : [];
-        restoreConfirm = { backup: current.backup, mode: 'preserved', offsets };
+        const freshSha256 =
+          typeof error.details['freshSha256'] === 'string' ? error.details['freshSha256'] : '';
+        restoreConfirm = { backup: current.backup, mode: 'preserved', offsets, freshSha256 };
         return;
       }
       addToast('danger', applyErrorToastMessage(error));
@@ -848,7 +1131,173 @@
     return null;
   }
 
-  function downloadJsonFile(fileName: string, data: unknown): void {
+  async function deleteBackup(backup: RawBackupV1): Promise<void> {
+    let id = backup.id;
+    if (id === undefined) {
+      const latest = readRawBackupList().items;
+      id = latest.find(
+        (item) =>
+          item.source === backup.source &&
+          item.firmwareRaw === backup.firmwareRaw &&
+          item.sha256 === backup.sha256 &&
+          item.createdAt === backup.createdAt,
+      )?.id;
+    }
+    if (id === undefined) {
+      // Legacy entries without an id are matched by identity in the latest stored list.
+      let legacyResult;
+      try {
+        legacyResult = await withRawBackupStorageLock(() => {
+          const latest = readRawBackupList().items;
+          const targetIndex = latest.findIndex(
+            (item) =>
+              item.source === backup.source &&
+              item.firmwareRaw === backup.firmwareRaw &&
+              item.sha256 === backup.sha256 &&
+              item.createdAt === backup.createdAt,
+          );
+          if (targetIndex < 0) {
+            return { ok: true, error: null, backups: latest, changed: false };
+          }
+          const next = latest.filter((_, index) => index !== targetIndex);
+          const write = writeRawBackupList(next, getLocalStorage());
+          return { ...write, backups: next, changed: write.ok };
+        });
+      } catch (error) {
+        addToast('danger', describeStorageError(error));
+        recheckInitialBackupSecured();
+        return;
+      }
+      if (!legacyResult.ok) {
+        addToast('danger', legacyResult.error ?? t('app.backupDeleteFailed'));
+        return;
+      }
+      if (!legacyResult.changed) return;
+      backups = [...legacyResult.backups];
+      addToast('ok', t('app.toast.backupDeleted'));
+      recheckInitialBackupSecured();
+      return;
+    }
+    let result;
+    try {
+      result = await deleteRawBackupLocked(id, getLocalStorage());
+    } catch (error) {
+      result = { backups: [] as readonly RawBackupV1[], ok: false, error: describeStorageError(error) };
+    }
+    if (!result.ok) {
+      addToast('danger', result.error ?? t('app.backupDeleteFailed'));
+      recheckInitialBackupSecured();
+      return;
+    }
+    backups = [...result.backups];
+    addToast('ok', t('app.toast.backupDeleted'));
+    // Re-read actual storage so deleting the only saved original re-locks writes.
+    recheckInitialBackupSecured();
+  }
+
+  async function retryInitialBackupSave(): Promise<void> {
+    const candidate = initialBackup;
+    if (!candidate || initialBackupSha256 === null) {
+      recheckInitialBackupSecured();
+      return;
+    }
+    const lifecycleAtStart = sessionGeneration;
+    const protection = currentOriginalProtectMatch();
+    let stored;
+    try {
+      stored = await addBackupIfMissingLocked(
+        [],
+        candidate,
+        getLocalStorage(),
+        protection ? { protectMatch: protection } : {},
+      );
+    } catch (error) {
+      stored = {
+        backups: [] as readonly RawBackupV1[],
+        added: false,
+        ok: false,
+        error: describeStorageError(error),
+      };
+    }
+    if (sessionGeneration !== lifecycleAtStart) return;
+    if (!stored.ok) {
+      storageError = stored.error;
+      addToast('danger', stored.error ?? t('app.toast.backupSaveFailed'));
+      recheckInitialBackupSecured();
+      return;
+    }
+    const read = readRawBackupList();
+    backups = [...read.items];
+    storageError = read.error;
+    const secured = recheckInitialBackupSecured();
+    if (secured) {
+      addToast('ok', t('app.toast.originalBackupSaved'));
+    } else {
+      addToast('danger', t('app.toast.backupSaveFailed'));
+    }
+  }
+
+  function downloadOriginalBackup(): void {
+    const candidate = initialBackup;
+    if (!candidate) return;
+    const ok = downloadJsonFile(
+      `op1-8k-v2-backup-${candidate.firmwareVersion || formatRawFirmwareVersion(candidate.firmwareRaw)}-${candidate.sha256.slice(0, 8)}.json`,
+      candidate,
+    );
+    if (!ok) return;
+    // Requesting a download never unlocks writes; the user must verify the saved file.
+    addToast('info', t('app.toast.originalBackupDownloaded'));
+  }
+
+  function chooseInitialBackupFile(): void {
+    if (initialBackupSha256 === null) return;
+    initialBackupFileInput?.click();
+  }
+
+  async function handleInitialBackupFile(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const expectedSession = sessionStore.activeSession;
+    const expectedSessionGen = sessionGeneration;
+    const expectedVerifyGen = ++backupVerifyGeneration;
+    const expectedSource = source;
+    const targetSha = initialBackupSha256;
+    const stillCurrent = (): boolean =>
+      sessionStore.activeSession === expectedSession &&
+      sessionGeneration === expectedSessionGen &&
+      backupVerifyGeneration === expectedVerifyGen &&
+      expectedSource === 'webhid' &&
+      source === 'webhid' &&
+      targetSha !== null &&
+      initialBackupSha256 === targetSha;
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (!stillCurrent()) return;
+      addToast('danger', t('app.toast.backupFileMismatch'));
+      return;
+    }
+    if (!stillCurrent()) return;
+    let backup: RawBackupV1;
+    try {
+      backup = parseRawBackup(text).backup;
+    } catch {
+      addToast('danger', t('app.toast.backupFileMismatch'));
+      return;
+    }
+    if (targetSha === null || !backupMatchesInitial(backup, targetSha)) {
+      addToast('danger', t('app.toast.backupFileMismatch'));
+      return;
+    }
+    verifiedInitialBackupSha = targetSha;
+    const secured = recheckInitialBackupSecured();
+    if (secured) addToast('ok', t('app.toast.originalBackupVerified'));
+  }
+
+  function downloadJsonFile(fileName: string, data: unknown): boolean {
     try {
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -857,10 +1306,12 @@
       anchor.download = fileName;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
+      return true;
     } catch (error) {
       addToast('danger', t('app.fileCreateFailed', {
         message: error instanceof Error ? error.message : String(error),
       }));
+      return false;
     }
   }
 
@@ -916,6 +1367,7 @@
     onOpenDiagnostics={() => (diagnosticsOpen = true)}
     onToggleSolid={toggleSolid}
     onRequestFactoryReset={requestFactoryReset}
+    canFactoryReset={canFactoryReset}
     onDiscardChanges={requestDiscardChanges}
     canRevertToDevice={connected && readOnlyFallback && deviceDiffers}
     onRevertToDevice={requestRevertToDevice}
@@ -945,6 +1397,47 @@
         />
 
         <div class="ssu-workspace">
+          {#if initialBackupBlocked}
+            <div class="ny-alert ny-alert--warn" role="alert">
+              <div class="ny-stack ssu-stack-tight">
+                <strong>{t('app.backupNotSecuredTitle')}</strong>
+                <p>{t('app.backupNotSecuredBody')}</p>
+                <div class="ny-actions">
+                  <button
+                    class="ny-button ny-button--secondary ny-button--sm"
+                    type="button"
+                    onclick={retryInitialBackupSave}
+                  >
+                    {t('app.retryBackupSave')}
+                  </button>
+                  <button
+                    class="ny-button ny-button--secondary ny-button--sm"
+                    type="button"
+                    onclick={downloadOriginalBackup}
+                  >
+                    {t('app.downloadOriginalBackup')}
+                  </button>
+                  <button
+                    class="ny-button ny-button--secondary ny-button--sm"
+                    type="button"
+                    onclick={chooseInitialBackupFile}
+                  >
+                    {t('app.verifyBackupFile')}
+                  </button>
+                  <input
+                    class="ny-visually-hidden"
+                    type="file"
+                    accept=".json,application/json"
+                    bind:this={initialBackupFileInput}
+                    onchange={handleInitialBackupFile}
+                    tabindex="-1"
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+            </div>
+          {/if}
+
           {#if snapshot.commitUnknown}
             <div class="ny-alert ny-alert--warn" role="alert">
               <div class="ny-stack ssu-stack-tight">
@@ -1076,7 +1569,8 @@
     {backups}
     {storageError}
     sessionReady={connected && decoded !== null}
-    canRestore={connected && writeEnabled && !busy && !(snapshot?.commitUnknown ?? false)}
+    canRestore={connected && writeEnabled && !busy && !(snapshot?.commitUnknown ?? false) && !initialBackupBlocked}
+    currentSource={source}
     onClose={closePresets}
     onSaveProfile={saveProfile}
     onLoadProfile={requestLoadProfile}
@@ -1085,6 +1579,7 @@
     onImportProfile={importProfile}
     onDownloadBackup={downloadBackup}
     onRestoreBackup={requestRestore}
+    onDeleteBackup={deleteBackup}
   />
 
   <DiagnosticsSheet

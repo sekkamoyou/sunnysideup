@@ -28,6 +28,7 @@
     onDiscardChanges: () => void;
     canRevertToDevice: boolean;
     onRevertToDevice: () => void;
+    canFactoryReset: boolean;
     canApply: boolean;
     applyInFlight: boolean;
     onApply: () => void;
@@ -52,6 +53,7 @@
     onDiscardChanges,
     canRevertToDevice,
     onRevertToDevice,
+    canFactoryReset,
     canApply,
     applyInFlight,
     onApply,
@@ -118,7 +120,7 @@
             {busy}
             canRefresh={connected && !busy}
             canDisconnect={snapshot !== null || busy}
-            factoryResetEnabled={capabilities?.factoryResetEnabled === true && !commitUnknown}
+            factoryResetEnabled={canFactoryReset}
             {solid}
             {firmwareLabel}
             {readOnlyFallback}

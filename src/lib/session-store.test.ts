@@ -16,7 +16,7 @@ function createSharedHidDevice(): {
   state: { opened: boolean; openCalls: number; closeCalls: number };
 } {
   const state = { opened: false, openCalls: 0, closeCalls: 0 };
-  let lastCommand: 'fw' | 'config' | null = null;
+  let lastCommand: 'fw' | 'config' | 'write' | null = null;
   const device = {
     vendorId: 0x3367,
     productId: 0x1978,
@@ -50,9 +50,17 @@ function createSharedHidDevice(): {
       if (reportId !== 0xa1) throw Object.assign(new Error('bad report'), { name: 'NotSupportedError' });
       if (data[0] === 0x02) lastCommand = 'fw';
       else if (data[0] === 0x12) lastCommand = 'config';
+      else if (data[0] === 0x13) lastCommand = 'write';
     },
     async receiveFeatureReport(reportId: number): Promise<DataView> {
       if (!state.opened) throw Object.assign(new Error('closed'), { name: 'InvalidStateError' });
+      if (lastCommand === 'write' && reportId === 0xa1) {
+        const ack = new Uint8Array(64);
+        ack[0] = 0xa1;
+        ack[1] = 0x01;
+        lastCommand = null;
+        return new DataView(ack.buffer);
+      }
       if (lastCommand === 'fw' && reportId === 0xa1) {
         const bytes = OP1_8K_V2_FW0111_FIXTURE.firmwareWebHid.slice();
         return new DataView(bytes.buffer);
@@ -332,7 +340,7 @@ describe('SunnySessionStore — virtual ↔ real switching discipline', () => {
     expect(locks.calls).toEqual(['libyolk:13159:6520', 'libyolk:13159:6520']);
   });
 
-  it('enables config-write on real WebHID with Web Locks and falls back read-only without them', async () => {
+  it('downgrades factory reset when the WebHID transport is limited to config-write and disables writes without Web Locks', async () => {
     const shared = createSharedHidDevice();
     const locks = createFakeLocks();
     const writableAdapters: SunnyAdapters = {
@@ -354,8 +362,37 @@ describe('SunnySessionStore — virtual ↔ real switching discipline', () => {
     expect(writable?.capabilities?.writeScope).toBe('config-write');
     expect(writable?.capabilities?.writeEnabled).toBe(true);
     expect(writable?.capabilities?.factoryResetEnabled).toBe(false);
+    await expect(writableStore.factoryReset()).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
     await writableStore.disconnect();
     expect(shared.state.opened).toBe(false);
+
+    const factoryShared = createSharedHidDevice();
+    const factoryLocks = createFakeLocks();
+    const factoryAdapters: SunnyAdapters = {
+      isWebHidSupported: () => true,
+      getLocks: () => factoryLocks.locks,
+      createMockTransport: () => createMockOp1Transport(),
+      pickRealDevice: async () => ({
+        open: async () => {
+          const transport = new WebHidTransport(factoryShared.device, {
+            writeScope: 'factory-reset',
+          });
+          await transport.open();
+          return transport;
+        },
+      }),
+    };
+    const factoryStore = new SunnySessionStore(factoryAdapters, { tuning: FAST });
+    const factorySnapshot = await factoryStore.connectReal();
+    expect(factorySnapshot?.source).toBe('webhid');
+    expect(factorySnapshot?.writeScope).toBe('factory-reset');
+    expect(factorySnapshot?.capabilities?.writeScope).toBe('factory-reset');
+    expect(factorySnapshot?.capabilities?.writeEnabled).toBe(true);
+    expect(factorySnapshot?.capabilities?.factoryResetEnabled).toBe(true);
+    const reset = await factoryStore.factoryReset();
+    expect(reset.outcome).toBe('reloaded-unverified');
+    await factoryStore.disconnect();
+    expect(factoryShared.state.opened).toBe(false);
 
     const noLockDevice = createSharedHidDevice();
     const fallbackAdapters: SunnyAdapters = {

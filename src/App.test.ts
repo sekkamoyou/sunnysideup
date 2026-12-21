@@ -145,6 +145,17 @@ describe('App integration', () => {
     unmount(component);
   });
 
+  it('does not write backups for the virtual device', async () => {
+    const component = await startVirtual();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(window.localStorage.getItem('sunnysideup:raw-backups')).toBeNull();
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('저장된 기기 백업 없음');
+    unmount(component);
+  }, 10000);
+
   it('keeps the virtual apply path working and blocks duplicate apply clicks', async () => {
     const component = await startVirtual();
     const modeBadge = document.querySelector('.ssu-mode-badge');

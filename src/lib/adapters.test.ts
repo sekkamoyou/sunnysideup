@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe('browserAdapters real WebHID opening', () => {
-  it('opens the picked OP1 device with config-write transport scope', async () => {
+  it('opens the picked OP1 device with factory-reset transport scope', async () => {
     const { device, state } = fakeOp1Device();
     const requestDevice = vi.fn(async () => [device]);
     vi.stubGlobal('navigator', {
@@ -77,7 +77,7 @@ describe('browserAdapters real WebHID opening', () => {
 
     const transport = await handle!.open();
     expect(transport.kind).toBe('webhid');
-    expect(transport.writeScope).toBe('config-write');
+    expect(transport.writeScope).toBe('factory-reset');
     expect(state.opened).toBe(true);
     await transport.close();
     expect(state.opened).toBe(false);

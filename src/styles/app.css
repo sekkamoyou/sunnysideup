@@ -1926,6 +1926,21 @@
     font-weight: 600;
   }
 
+  .ssu-backup-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ssu-backup-source {
+    height: 22px;
+    padding: 0 8px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
   /* ------------------------------------------------------------------ */
   /* Sheets, dialogs, diagnostics utility classes                       */
   /* ------------------------------------------------------------------ */
