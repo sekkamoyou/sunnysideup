@@ -332,6 +332,63 @@ describe('SunnySessionStore — virtual ↔ real switching discipline', () => {
     expect(locks.calls).toEqual(['libyolk:13159:6520', 'libyolk:13159:6520']);
   });
 
+  it('enables config-write on real WebHID with Web Locks and falls back read-only without them', async () => {
+    const shared = createSharedHidDevice();
+    const locks = createFakeLocks();
+    const writableAdapters: SunnyAdapters = {
+      isWebHidSupported: () => true,
+      getLocks: () => locks.locks,
+      createMockTransport: () => createMockOp1Transport(),
+      pickRealDevice: async () => ({
+        open: async () => {
+          const transport = new WebHidTransport(shared.device, { writeScope: 'config-write' });
+          await transport.open();
+          return transport;
+        },
+      }),
+    };
+    const writableStore = new SunnySessionStore(writableAdapters, { tuning: FAST });
+    const writable = await writableStore.connectReal();
+    expect(writable?.source).toBe('webhid');
+    expect(writable?.writeScope).toBe('config-write');
+    expect(writable?.capabilities?.writeScope).toBe('config-write');
+    expect(writable?.capabilities?.writeEnabled).toBe(true);
+    expect(writable?.capabilities?.factoryResetEnabled).toBe(false);
+    await writableStore.disconnect();
+    expect(shared.state.opened).toBe(false);
+
+    const noLockDevice = createSharedHidDevice();
+    const fallbackAdapters: SunnyAdapters = {
+      isWebHidSupported: () => true,
+      getLocks: () => null,
+      createMockTransport: () => createMockOp1Transport(),
+      pickRealDevice: async () => ({
+        open: async () => {
+          const transport = new WebHidTransport(noLockDevice.device, { writeScope: 'config-write' });
+          await transport.open();
+          return transport;
+        },
+      }),
+    };
+    const fallbackStore = new SunnySessionStore(fallbackAdapters, { tuning: FAST });
+    const fallback = await fallbackStore.connectReal();
+    expect(fallback?.source).toBe('webhid');
+    expect(fallback?.locks.supported).toBe(false);
+    expect(fallback?.writeScope).toBe('read-only');
+    expect(fallback?.capabilities?.writeScope).toBe('read-only');
+    expect(fallback?.capabilities?.writeEnabled).toBe(false);
+    expect(fallback?.capabilities?.factoryResetEnabled).toBe(false);
+    await expect(
+      fallbackStore.applyConfig(
+        { pollingHz: 4000 },
+        { baseFrame: fallback!.mirror!.canonicalFrame.slice() },
+      ),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+    await expect(fallbackStore.factoryReset()).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+    await fallbackStore.disconnect();
+    expect(noLockDevice.state.opened).toBe(false);
+  });
+
   it('keeps the current session when the device chooser is cancelled (requestDevice -> null)', async () => {
     const harness = createHarness({ supported: true, real: [null] });
     const store = createStore(harness);

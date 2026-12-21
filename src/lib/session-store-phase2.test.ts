@@ -66,23 +66,107 @@ afterEach(() => {
 });
 
 describe('SunnySideUp Phase 2 store integration', () => {
-  it('keeps real WebHID sessions strictly read-only regardless of transport scope', async () => {
-    const { adapters } = harness({
-      realFactories: [() => createMockOp1Transport({ writeScope: 'factory-reset' })],
-    });
+  it('defaults real WebHID sessions to config-write and keeps factory reset disabled', async () => {
+    const transport = createMockOp1Transport({ writeScope: 'factory-reset' });
+    const { adapters } = harness({ realFactories: [() => transport] });
     const store = new SunnySessionStore(adapters, { tuning: FAST });
     const snapshot = await store.connectReal();
     expect(snapshot?.source).toBe('webhid');
-    expect(snapshot?.writeScope).toBe('read-only');
-    expect(snapshot?.capabilities?.writeScope).toBe('read-only');
-    expect(snapshot?.capabilities?.writeEnabled).toBe(false);
+    expect(snapshot?.writeScope).toBe('config-write');
+    expect(snapshot?.capabilities?.writeScope).toBe('config-write');
+    expect(snapshot?.capabilities?.writeEnabled).toBe(true);
     expect(snapshot?.capabilities?.factoryResetEnabled).toBe(false);
 
-    const baseFrame = store.getState().session!.mirror!.canonicalFrame;
-    await expect(
-      store.applyConfig({ pollingHz: 4000 }, { baseFrame }),
-    ).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+    const baseFrame = snapshot!.mirror!.canonicalFrame.slice();
+    const applied = await store.applyConfig({ pollingHz: 4000 }, { baseFrame });
+    expect(applied.outcome).toBe('verified');
+    expect(transport.getStats().writes.store).toBe(1);
+    expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(4000);
+
+    const backup = createRawBackup(OP1_8K_V2_FW0111_FIXTURE.configWebHid, {
+      firmwareRaw: 0x0111,
+      firmwareVersion: 'V1.11',
+      source: 'webhid',
+      createdAt: 1700000000000,
+    });
+    const restored = await store.restoreRawBackup(backup);
+    expect(restored.outcome).toBe('verified');
+    expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(8000);
+
     await expect(store.factoryReset()).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+    expect(transport.getStats().writes.reset).toBe(0);
+  });
+
+  it('preserves conflict and verification safeguards on config-write real sessions', async () => {
+    const transport = createMockOp1Transport({ writeScope: 'config-write' });
+    const { adapters } = harness({ realFactories: [() => transport] });
+    const store = new SunnySessionStore(adapters, { tuning: FAST });
+    const connected = await store.connectReal();
+    const baseFrame = connected!.mirror!.canonicalFrame.slice();
+    const deviceFrame = transport.getConfigFrame();
+    deviceFrame[21] = 0x02;
+    transport.setFrames({ configFrame: deviceFrame });
+
+    await expect(store.applyConfig({ pollingHz: 2000 }, { baseFrame })).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(4000);
+    expect(transport.getStats().writes.store).toBe(0);
+
+    const freshSha = createRawBackup(deviceFrame, {
+      firmwareRaw: 0x0111,
+      firmwareVersion: 'V1.11',
+    }).sha256;
+    const applied = await store.applyConfig(
+      { pollingHz: 2000 },
+      { baseFrame, conflictPolicy: 'overwrite', expectedFreshSha256: freshSha },
+    );
+    expect(applied.outcome).toBe('verified');
+    expect(store.getState().session?.mirror?.decoded.pollingHz).toBe(2000);
+    expect(transport.getStats().writes.store).toBe(1);
+  });
+
+  it('keeps real read-only and unknown-firmware fallbacks guarded even with config-write scope', async () => {
+    const readOnlyHarness = harness({
+      realFactories: [() => createMockOp1Transport({ writeScope: 'read-only' })],
+    });
+    const readOnlyStore = new SunnySessionStore(readOnlyHarness.adapters, { tuning: FAST });
+    const readOnly = await readOnlyStore.connectReal();
+    expect(readOnly?.writeScope).toBe('read-only');
+    expect(readOnly?.capabilities?.writeScope).toBe('read-only');
+    expect(readOnly?.capabilities?.writeEnabled).toBe(false);
+    expect(readOnly?.capabilities?.factoryResetEnabled).toBe(false);
+    const readOnlyBase = readOnly!.mirror!.canonicalFrame.slice();
+    await expect(
+      readOnlyStore.applyConfig({ pollingHz: 4000 }, { baseFrame: readOnlyBase }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+    await expect(readOnlyStore.factoryReset()).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
+
+    const unknownFw = OP1_8K_V2_FW0111_FIXTURE.firmwareWebHid.slice();
+    unknownFw[17] = 0x99;
+    unknownFw[18] = 0x09;
+    const unknownHarness = harness({
+      realFactories: [
+        () =>
+          createMockOp1Transport({
+            firmwareFrame: unknownFw,
+            writeScope: 'config-write',
+          }),
+      ],
+    });
+    const unknownStore = new SunnySessionStore(unknownHarness.adapters, { tuning: FAST });
+    const unknown = await unknownStore.connectReal();
+    expect(unknown?.firmware?.knownFirmware).toBe(false);
+    expect(unknown?.capabilities?.firmwareKnown).toBe(false);
+    expect(unknown?.writeScope).toBe('read-only');
+    expect(unknown?.capabilities?.writeEnabled).toBe(false);
+    expect(unknown?.capabilities?.factoryResetEnabled).toBe(false);
+    await expect(
+      unknownStore.applyConfig(
+        { pollingHz: 4000 },
+        { baseFrame: unknown!.mirror!.canonicalFrame.slice() },
+      ),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_WRITE' });
   });
 
   it('supports apply, factory reset, and backup restore on the virtual device', async () => {

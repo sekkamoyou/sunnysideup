@@ -264,7 +264,9 @@ export class SunnySessionStore {
       const options: MouseSessionOptions = {
         transport,
         source: 'webhid',
-        writeScope: 'read-only',
+        // Real WebHID sessions may write config only; factory reset stays disabled.
+        // libyolk still forces read-only for unknown firmware or missing Web Locks.
+        writeScope: 'config-write',
         ...(locks ? { locks } : {}),
         ...this.#tuning,
         onPendingCommitChange: (record, source) => this.#handlePendingCommitChange(record, source),
