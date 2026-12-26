@@ -8,6 +8,11 @@
 
 - Preset imports and backup verification reject files larger than 16 MiB before reading them.
 
+### Fixed
+
+- Preset saves, imports and deletions use the latest stored list and preserve unreadable entries. On browsers with Web Locks, concurrent changes from different tabs are serialized.
+- A pending deletion is cancelled if the selected preset changes before confirmation.
+
 ### Performance
 
 - Live CPI and polling rate updates refresh the readout without recalculating unchanged settings.

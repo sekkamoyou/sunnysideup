@@ -19,49 +19,17 @@ export const RAW_BACKUPS_LOCK_NAME = 'sunnysideup:raw-backups';
 export const PROFILES_KEY = 'sunnysideup:profiles';
 export const MAX_RAW_BACKUPS = 20;
 
-interface RawBackupStorageLockManager {
-  request<T>(
-    name: string,
-    options: { readonly mode: 'exclusive' },
-    callback: () => T | Promise<T>,
-  ): Promise<T>;
+// Only use the synchronous fallback when Web Locks is unavailable. A failed
+// lock request must propagate without attempting an unlocked write.
+async function withStorageLock<T>(name: string, operation: () => T | Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (typeof locks?.request !== 'function') return operation();
+  // Convert synchronous storage exceptions to rejections so the lock is released.
+  return locks.request(name, { mode: 'exclusive' }, async () => operation());
 }
 
-function getRawBackupLockManager(): RawBackupStorageLockManager | null {
-  if (typeof navigator === 'undefined') return null;
-  const locks = (navigator as unknown as { locks?: RawBackupStorageLockManager }).locks;
-  return locks && typeof locks.request === 'function' ? locks : null;
-}
-
-/**
- * Serializes a read-modify-write backup-list storage operation across tabs
- * using the origin Web Locks API. Only environments without
- * navigator.locks.request use the synchronous fallback; a lock request that
- * throws or rejects is surfaced as a rejection and never falls back unlocked.
- */
-export function withRawBackupStorageLock<T>(
-  operation: () => T | Promise<T>,
-): Promise<T> {
-  let locks: RawBackupStorageLockManager | null;
-  try {
-    locks = getRawBackupLockManager();
-  } catch (error) {
-    return Promise.reject(error);
-  }
-  if (!locks) {
-    try {
-      return Promise.resolve(operation());
-    } catch (error) {
-      return Promise.reject(error);
-    }
-  }
-  try {
-    return Promise.resolve(
-      locks.request(RAW_BACKUPS_LOCK_NAME, { mode: 'exclusive' }, async () => operation()),
-    );
-  } catch (error) {
-    return Promise.reject(error);
-  }
+export function withRawBackupStorageLock<T>(operation: () => T | Promise<T>): Promise<T> {
+  return withStorageLock(RAW_BACKUPS_LOCK_NAME, operation);
 }
 
 export interface ListReadResult<T> {
@@ -627,54 +595,81 @@ export function createBackupFromSnapshot(
   }
 }
 
+function readProfileEntries(storage: StorageLike): unknown[] {
+  const text = storage.getItem(PROFILES_KEY);
+  if (text === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(t('backup.readProfilesFailed', { error: describeStorageError(error) }));
+  }
+  if (!Array.isArray(parsed)) throw new Error(t('backup.invalidProfileList'));
+  return parsed;
+}
+
+// Keep the original entries, including unreadable ones, in their original order.
+// The visible index can differ from the index in storage.
+function parseProfileEntries(entries: unknown[]) {
+  const items: MouseProfileV1[] = [];
+  const positions: number[] = [];
+  for (const [index, entry] of entries.entries()) {
+    try {
+      items.push(parseMouseProfile(entry));
+      positions.push(index);
+    } catch {
+      // Leave the entry in storage so a future version can recover it.
+    }
+  }
+  return { items, positions };
+}
+
 export function readProfileList(
   storage: StorageLike | null = getLocalStorage(),
 ): ListReadResult<MouseProfileV1> {
   if (!storage) return { items: [], error: null };
-  let text: string | null;
   try {
-    text = storage.getItem(PROFILES_KEY);
-  } catch (error) {
-    return { items: [], error: describeStorageError(error) };
-  }
-  if (!text) return { items: [], error: null };
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (!Array.isArray(parsed)) return { items: [], error: t('backup.invalidProfileList') };
-    const items: MouseProfileV1[] = [];
-    let skipped = 0;
-    for (const entry of parsed) {
-      try {
-        items.push(parseMouseProfile(entry));
-      } catch {
-        skipped += 1;
-      }
-    }
+    const entries = readProfileEntries(storage);
+    const { items } = parseProfileEntries(entries);
+    const skipped = entries.length - items.length;
     return {
       items,
       error: skipped > 0 ? t('backup.skippedProfiles', { count: skipped }) : null,
     };
   } catch (error) {
-    return { items: [], error: t('backup.readProfilesFailed', { error: describeStorageError(error) }) };
+    return { items: [], error: describeStorageError(error) };
   }
 }
 
-export function writeProfileList(
-  profiles: readonly MouseProfileV1[],
+export type ProfileChange =
+  | { readonly type: 'append'; readonly profile: MouseProfileV1 }
+  | { readonly type: 'delete'; readonly index: number; readonly profile: MouseProfileV1 };
+
+export async function updateProfileListLocked(
+  change: ProfileChange,
   storage: StorageLike | null = getLocalStorage(),
-): ListWriteResult {
+): Promise<ListWriteResult> {
   if (!storage) return { ok: false, error: t('backup.unavailable') };
   try {
-    storage.setItem(PROFILES_KEY, JSON.stringify(profiles));
-    return { ok: true, error: null };
+    return await withStorageLock(PROFILES_KEY, () => {
+      const entries = readProfileEntries(storage);
+      if (change.type === 'append') {
+        entries.push(change.profile);
+      } else {
+        const { items, positions } = parseProfileEntries(entries);
+        const position = positions[change.index];
+        if (
+          position === undefined ||
+          JSON.stringify(items[change.index]) !== JSON.stringify(change.profile)
+        ) {
+          return { ok: false, error: t('preset.listChanged') };
+        }
+        entries.splice(position, 1);
+      }
+      storage.setItem(PROFILES_KEY, JSON.stringify(entries));
+      return { ok: true, error: null };
+    });
   } catch (error) {
     return { ok: false, error: describeStorageError(error) };
   }
-}
-
-export function removeProfileAt(
-  profiles: readonly MouseProfileV1[],
-  index: number,
-): readonly MouseProfileV1[] {
-  return profiles.filter((_, i) => i !== index);
 }

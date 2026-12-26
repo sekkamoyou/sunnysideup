@@ -366,7 +366,7 @@ describe('Writable WebHID device integration', () => {
     document
       .querySelector<HTMLFormElement>('dialog[open] .ssu-preset-save-form')!
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    flushSync();
+    await waitFor(() => document.querySelector('.ssu-preset-save-form') === null);
     const stored = JSON.parse(window.localStorage.getItem('sunnysideup:profiles') ?? '[]') as Array<{
       name: string;
       patch: { pollingHz?: number };

@@ -18,8 +18,7 @@ import {
   readProfileList,
   readRawBackupList,
   removeBackupById,
-  removeProfileAt,
-  writeProfileList,
+  updateProfileListLocked,
   writeRawBackupList,
 } from './backup-store.js';
 import {
@@ -599,18 +598,21 @@ describe('backup & profile storage', () => {
     }
   });
 
-  it('stores and validates profile lists and supports delete', () => {
+  it('stores and validates profile lists and supports delete', async () => {
     const storage = memoryStorage();
     const profile = createMouseProfile(
       '프로필',
       { pollingHz: 4000 },
       '2026-12-18T00:00:00.000Z',
     );
-    expect(writeProfileList([profile], storage)).toEqual({ ok: true, error: null });
+    const append = { type: 'append', profile } as const;
+    const remove = { type: 'delete', index: 0, profile } as const;
+    expect(await updateProfileListLocked(append, storage)).toEqual({ ok: true, error: null });
     const read = readProfileList(storage);
     expect(read.items).toEqual([profile]);
-    expect(removeProfileAt(read.items, 0)).toEqual([]);
-    expect(writeProfileList([profile], quotaStorage()).ok).toBe(false);
+    expect((await updateProfileListLocked(remove, storage)).ok).toBe(true);
+    expect(readProfileList(storage).items).toEqual([]);
+    expect((await updateProfileListLocked(append, quotaStorage())).ok).toBe(false);
 
     const corrupted = memoryStorage({
       [PROFILES_KEY]: JSON.stringify([{ schema: 'bad' }, profile]),
@@ -618,6 +620,49 @@ describe('backup & profile storage', () => {
     const mixed = readProfileList(corrupted);
     expect(mixed.items).toHaveLength(1);
     expect(mixed.error).toContain('건너뛰었습니다');
+    expect((await updateProfileListLocked(remove, corrupted)).ok).toBe(true);
+    expect(JSON.parse(corrupted.getItem(PROFILES_KEY)!)).toEqual([{ schema: 'bad' }]);
+  });
+
+  it('reads the latest list inside the preset lock and checks the entire deletion target', async () => {
+    const first = createMouseProfile('A', { pollingHz: 4000 });
+    const second = createMouseProfile('B', { pollingHz: 8000 });
+    const storage = memoryStorage();
+    const request = vi.fn(async (name: string, options: { mode: string }, run: () => unknown) => {
+      expect(name).toBe(PROFILES_KEY);
+      expect(options.mode).toBe('exclusive');
+      await Promise.resolve();
+      return run();
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    const appending = updateProfileListLocked({ type: 'append', profile: second }, storage);
+    storage.setItem(PROFILES_KEY, JSON.stringify([first]));
+    expect((await appending).ok).toBe(true);
+    expect(readProfileList(storage).items).toEqual([first, second]);
+    const replacement = { ...first, patch: { pollingHz: 1000 } };
+    const deleting = updateProfileListLocked({ type: 'delete', index: 0, profile: first }, storage);
+    storage.setItem(PROFILES_KEY, JSON.stringify([replacement, second]));
+    expect((await deleting).ok).toBe(false);
+    expect(readProfileList(storage).items).toEqual([replacement, second]);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('never replaces an unreadable preset list or falls back after lock failure', async () => {
+    const profile = createMouseProfile('A', { pollingHz: 4000 });
+    const change = { type: 'append', profile } as const;
+    for (const text of ['', '{bad', '{}', 'null']) {
+      const storage = memoryStorage({ [PROFILES_KEY]: text });
+      expect((await updateProfileListLocked(change, storage)).ok).toBe(false);
+      expect(storage.getItem(PROFILES_KEY)).toBe(text);
+    }
+    const storage = memoryStorage();
+    const write = vi.spyOn(storage, 'setItem');
+    const read = vi.spyOn(storage, 'getItem').mockImplementationOnce(() => { throw new Error('read failed'); });
+    expect(await updateProfileListLocked(change, storage)).toEqual({ ok: false, error: 'read failed' });
+    vi.stubGlobal('navigator', { locks: { request: () => Promise.reject(new Error('denied')) } });
+    expect(await updateProfileListLocked(change, storage)).toEqual({ ok: false, error: 'denied' });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
   });
 });
 

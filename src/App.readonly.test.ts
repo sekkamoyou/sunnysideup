@@ -134,7 +134,7 @@ describe('Read-only real device integration', () => {
     document
       .querySelector<HTMLFormElement>('dialog[open] .ssu-preset-save-form')!
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    flushSync();
+    await waitFor(() => document.querySelector('.ssu-preset-save-form') === null);
     expect(document.querySelector('.ssu-changes-badge')).toBeNull();
     expect(document.querySelectorAll('.ssu-topbar-right button')).toHaveLength(2);
     expect(document.querySelector('dialog[open]')?.textContent).toContain('실물용');
@@ -265,7 +265,7 @@ describe('Read-only real device integration', () => {
     document
       .querySelector<HTMLFormElement>('dialog[open] .ssu-preset-save-form')!
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    flushSync();
+    await waitFor(() => document.querySelector('.ssu-preset-save-form') === null);
     const sheet = document.querySelector<HTMLDialogElement>('dialog[open]')!;
     expect(sheet.querySelector('.ny-alert--danger')).toBeNull();
     expect(sheet.textContent).toContain('글래스');

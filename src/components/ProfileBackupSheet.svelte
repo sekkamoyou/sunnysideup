@@ -18,11 +18,11 @@
     currentSource?: SessionSource | null;
     startInSave?: boolean;
     onClose: () => void;
-    onSaveProfile: (name: string) => string | null;
+    onSaveProfile: (name: string) => string | null | Promise<string | null>;
     onLoadProfile: (profile: MouseProfileV1) => void;
     onDeleteProfile: (index: number) => void;
     onExportProfile: (profile: MouseProfileV1) => void;
-    onImportProfile: (text: string, fileName: string) => string | null;
+    onImportProfile: (text: string, fileName: string) => string | null | Promise<string | null>;
     onDownloadBackup: (backup: RawBackupV1) => void;
     onRestoreBackup: (backup: RawBackupV1) => void;
     onDeleteBackup?: (backup: RawBackupV1) => void | Promise<void>;
@@ -56,6 +56,7 @@
   let profileName = $state('');
   let localError = $state<string | null>(null);
   let showSaveForm = $state(false);
+  let saving = $state(false);
   let openMenuIndex = $state<number | null>(null);
   let suppressClose = false;
 
@@ -120,25 +121,29 @@
     profileName = '';
   }
 
-  function save(): void {
+  async function save(): Promise<void> {
+    if (saving) return;
     const name = profileName.trim();
     if (!name) {
       localError = t('preset.nameRequired');
       return;
     }
-    const error = onSaveProfile(name);
-    if (error) {
-      localError = error;
-      return;
+    saving = true;
+    try {
+      localError = await onSaveProfile(name);
+      if (localError) return;
+      profileName = '';
+      showSaveForm = false;
+    } catch {
+      localError = t('app.savePresetFailed');
+    } finally {
+      saving = false;
     }
-    localError = null;
-    profileName = '';
-    showSaveForm = false;
   }
 
   function handleSaveSubmit(event: SubmitEvent): void {
     event.preventDefault();
-    save();
+    void save();
   }
 
   async function importFile(event: Event): Promise<void> {
@@ -152,8 +157,7 @@
     }
     try {
       const text = await file.text();
-      const error = onImportProfile(text, file.name);
-      localError = error;
+      localError = await onImportProfile(text, file.name);
     } catch (error) {
       localError = t('preset.fileReadFailed', {
         message: error instanceof Error ? error.message : String(error),
@@ -333,6 +337,7 @@
           <input
             id="profile-name"
             class="ny-input"
+            disabled={saving}
             type="text"
             placeholder={t('preset.namePlaceholder')}
             bind:this={nameInput}
@@ -340,10 +345,10 @@
           />
         </label>
         <div class="ny-actions">
-          <button class="ny-button ny-button--secondary ny-button--sm" type="button" onclick={cancelSave}>
+          <button class="ny-button ny-button--secondary ny-button--sm" type="button" disabled={saving} onclick={cancelSave}>
             {t('common.cancel')}
           </button>
-          <button class="ny-button ny-button--sm" type="submit">{t('common.save')}</button>
+          <button class="ny-button ny-button--sm" type="submit" disabled={saving}>{t('common.save')}</button>
         </div>
       </form>
     {/if}

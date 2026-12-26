@@ -21,6 +21,7 @@
   import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme.js';
   import { readPendingCommit, type PendingCommitView } from './lib/pending-commit.js';
   import {
+    PROFILES_KEY,
     RAW_BACKUPS_KEY,
     addBackupIfMissingLocked,
     createBackupFromSnapshot,
@@ -29,10 +30,10 @@
     formatRawFirmwareVersion,
     readProfileList,
     readRawBackupList,
-    removeProfileAt,
+    updateProfileListLocked,
     withRawBackupStorageLock,
-    writeProfileList,
     writeRawBackupList,
+    type ProfileChange,
     type RawBackupProtectMatch,
   } from './lib/backup-store.js';
   import { getLocalStorage } from './lib/storage.js';
@@ -117,6 +118,7 @@
   let sessionGeneration = 0;
   let backupVerifyGeneration = 0;
   let storageError = $state<string | null>(null);
+  let profileStorageError = $state<string | null>(null);
   let draft = $state.raw<DriverDraft | null>(null);
   let activeTab = $state<SectionTab>('performance');
   let selectedStage = $state(0);
@@ -144,7 +146,7 @@
   let cancelConfirmOpen = $state(false);
   let disconnectConfirmOpen = $state(false);
   let pendingProfileLoad = $state<MouseProfileV1 | null>(null);
-  let pendingDeleteIndex = $state<number | null>(null);
+  let pendingDelete = $state.raw<{ index: number; profile: MouseProfileV1 } | null>(null);
   let refreshConfirmOpen = $state(false);
   let revertConfirmOpen = $state(false);
   let readOnlyBaseline = $state.raw<DecodedConfig | null>(null);
@@ -492,9 +494,7 @@
     const backupRead = readRawBackupList();
     backups = [...backupRead.items];
     if (backupRead.error) storageError = backupRead.error;
-    const profileRead = readProfileList();
-    profiles = [...profileRead.items];
-    if (profileRead.error) storageError = storageError ?? profileRead.error;
+    refreshProfiles();
 
     let lastSubscribedSession: unknown = null;
     let lastSubscribedReady = false;
@@ -529,6 +529,7 @@
     };
     window.addEventListener('beforeunload', beforeUnloadHandler);
     const onStorageChange = (event: StorageEvent): void => {
+      if (event.key === null || event.key === PROFILES_KEY) refreshProfiles();
       if (event.key !== null && event.key !== RAW_BACKUPS_KEY) return;
       const read = readRawBackupList();
       backups = [...read.items];
@@ -1042,7 +1043,20 @@
     profileOpen = false;
   }
 
-  function saveProfile(name: string): string | null {
+  function refreshProfiles(): void {
+    const read = readProfileList();
+    profiles = [...read.items];
+    profileStorageError = read.error;
+  }
+
+  async function updateProfiles(change: ProfileChange): Promise<string | null> {
+    const result = await updateProfileListLocked(change);
+    refreshProfiles();
+    if (result.ok) return null;
+    return result.error || t(change.type === 'delete' ? 'app.presetDeleteFailed' : 'app.savePresetFailed');
+  }
+
+  async function saveProfile(name: string): Promise<string | null> {
     if (!draft) return t('app.noDraft');
     let profile: MouseProfileV1;
     try {
@@ -1060,12 +1074,12 @@
         });
       }
     }
-    const next = [...profiles, profile];
-    const write = writeProfileList(next);
-    if (!write.ok) return write.error ?? t('app.savePresetFailed');
-    profiles = next;
-    if (readOnlyFallback && draft) {
-      readOnlyBaseline = captureBaseline(draft);
+    const savedDraft = draft;
+    const generation = sessionGeneration;
+    const error = await updateProfiles({ type: 'append', profile });
+    if (error) return error;
+    if (readOnlyFallback && draft === savedDraft && generation === sessionGeneration) {
+      readOnlyBaseline = captureBaseline(savedDraft);
     }
     addToast('ok', t('app.presetSaved', { name }));
     return null;
@@ -1102,39 +1116,28 @@
     if (profile) loadProfileNow(profile);
   }
 
-  function deleteProfile(index: number): void {
-    if (index < 0 || index >= profiles.length) return;
-    const next = removeProfileAt(profiles, index);
-    const write = writeProfileList(next);
-    if (!write.ok) {
-      addToast('danger', write.error ?? t('app.presetDeleteFailed'));
-      return;
-    }
-    profiles = [...next];
-  }
-
   function requestDeleteProfile(index: number): void {
-    if (index < 0 || index >= profiles.length) return;
-    pendingDeleteIndex = index;
+    const profile = profiles[index];
+    if (profile) pendingDelete = { index, profile };
   }
 
-  function confirmDeleteProfile(): void {
-    const index = pendingDeleteIndex;
-    pendingDeleteIndex = null;
-    if (index !== null) deleteProfile(index);
+  async function confirmDeleteProfile(): Promise<void> {
+    const target = pendingDelete;
+    pendingDelete = null;
+    if (!target) return;
+    const error = await updateProfiles({ type: 'delete', ...target });
+    if (error) addToast('danger', error);
   }
 
-  function importProfile(text: string, fileName: string): string | null {
+  async function importProfile(text: string, fileName: string): Promise<string | null> {
     let profile: MouseProfileV1;
     try {
       profile = parseMouseProfile(text);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    const next = [...profiles, profile];
-    const write = writeProfileList(next);
-    if (!write.ok) return write.error ?? t('app.savePresetFailed');
-    profiles = next;
+    const error = await updateProfiles({ type: 'append', profile });
+    if (error) return error;
     addToast('ok', t('app.presetImported', { file: fileName, name: profile.name }));
     return null;
   }
@@ -1357,9 +1360,6 @@
   const restoreConfirmLabel = $derived(
     restoreConfirm?.mode === 'preserved' ? t('app.restorePreservedConfirm') : t('app.restoreConfirm'),
   );
-  const pendingDeleteName = $derived(
-    pendingDeleteIndex !== null ? (profiles[pendingDeleteIndex]?.name ?? '') : '',
-  );
 </script>
 
 <div class="ssu-shell" data-material={solid ? 'solid' : undefined}>
@@ -1579,7 +1579,7 @@
     open={profileOpen}
     {profiles}
     {backups}
-    {storageError}
+    storageError={storageError ?? profileStorageError}
     sessionReady={connected && decoded !== null}
     canRestore={connected && writeEnabled && !busy && !(snapshot?.commitUnknown ?? false) && !initialBackupBlocked}
     currentSource={source}
@@ -1683,16 +1683,16 @@
     />
   {/if}
 
-  {#if pendingDeleteIndex !== null}
+  {#if pendingDelete}
     <ConfirmDialog
       open={true}
       title={t('app.deletePresetTitle')}
-      description={t('app.deletePresetDesc', { name: pendingDeleteName })}
+      description={t('app.deletePresetDesc', { name: pendingDelete.profile.name })}
       confirmLabel={t('app.deleteConfirm')}
       cancelLabel={t('common.cancel')}
       danger={true}
       onConfirm={confirmDeleteProfile}
-      onCancel={() => (pendingDeleteIndex = null)}
+      onCancel={() => (pendingDelete = null)}
     />
   {/if}
 

@@ -664,6 +664,10 @@ const entries = {
   'preset.saveErrorTitle': ['저장 실패', 'Could not save'],
   'preset.nameRequired': ['프리셋 이름을 입력하세요.', 'Enter a preset name.'],
   'preset.fileTooLarge': ['16 MiB 이하의 파일을 선택하세요.', 'Choose a file no larger than 16 MiB.'],
+  'preset.listChanged': [
+    '프리셋 목록이 변경되었습니다. 삭제할 항목을 다시 선택하세요.',
+    'The preset list has changed. Select the preset to delete again.',
+  ],
   'preset.fileReadFailed': ['파일을 읽지 못했습니다: {message}', 'Could not read the file: {message}'],
   'preset.saveCurrent': ['현재 설정 저장', 'Save current settings'],
   'preset.nameLabel': ['프리셋 이름', 'Preset name'],

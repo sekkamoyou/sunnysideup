@@ -68,7 +68,7 @@ function renderSheet(
     startInSave?: boolean;
   } = {},
 ) {
-  const onSaveProfile = vi.fn<(name: string) => string | null>(() => null);
+  const onSaveProfile = vi.fn<(name: string) => Promise<string | null>>(async () => null);
   const callbacks = {
     onSaveProfile,
     onLoadProfile: vi.fn(),
@@ -141,7 +141,7 @@ describe('ProfileBackupSheet (presets & backups)', () => {
     unmount(component);
   });
 
-  it('saves the current draft preset through an inline name form with validation', () => {
+  it('saves the current draft preset through an inline name form with validation', async () => {
     const { component, callbacks } = renderSheet();
     findButton('현재 설정 저장').click();
     flushSync();
@@ -157,22 +157,24 @@ describe('ProfileBackupSheet (presets & backups)', () => {
     input.value = '새 프리셋';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     findButton('저장', form).click();
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     flushSync();
+    expect(findButton('저장', form).disabled).toBe(true);
+    expect(callbacks.onSaveProfile).toHaveBeenCalledTimes(1);
     expect(callbacks.onSaveProfile).toHaveBeenCalledWith('새 프리셋');
-    expect(document.querySelector('.ssu-preset-save-form')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('.ssu-preset-save-form')).toBeNull());
     unmount(component);
 
     const failing = renderSheet({ startInSave: true });
     flushSync();
     expect(document.querySelector('.ssu-preset-save-form')).not.toBeNull();
-    failing.callbacks.onSaveProfile.mockReturnValue('저장 실패');
+    failing.callbacks.onSaveProfile.mockResolvedValue('저장 실패');
     const failInput = document.getElementById('profile-name') as HTMLInputElement;
     failInput.value = '실패';
     failInput.dispatchEvent(new Event('input', { bubbles: true }));
     const failForm = document.querySelector<HTMLFormElement>('.ssu-preset-save-form')!;
     failForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    flushSync();
-    expect(document.body.textContent).toContain('저장 실패');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('저장 실패'));
     unmount(failing.component);
   });
 

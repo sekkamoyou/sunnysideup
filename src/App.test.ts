@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createMouseProfile } from 'libyolk';
+import { PROFILES_KEY } from './lib/backup-store.js';
 import { setLocale } from './lib/i18n.js';
 import { flushSync, mount, unmount } from 'svelte';
 import App from './App.svelte';
@@ -82,6 +84,52 @@ async function startVirtual(): Promise<ReturnType<typeof mount>> {
 }
 
 describe('App integration', () => {
+  it('merges an imported preset with changes from another tab and preserves unreadable entries', async () => {
+    const original = createMouseProfile('기존', { pollingHz: 4000 });
+    const imported = createMouseProfile('가져옴', { pollingHz: 2000 });
+    const skipped = { schema: 'future', version: 5 };
+    const component = mount(App, { target: document.body });
+    flushSync();
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    // Another tab saved before its storage event reached this tab.
+    localStorage.setItem(PROFILES_KEY, JSON.stringify([skipped, original]));
+    const input = document.querySelector<HTMLInputElement>('.ssu-preset-import-row input')!;
+    const file = new File([JSON.stringify(imported)], 'preset.json');
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => document.querySelector('.ssu-preset-list')?.textContent?.includes('가져옴') ?? false);
+    expect(JSON.parse(localStorage.getItem(PROFILES_KEY)!)).toEqual([skipped, original, imported]);
+    await unmount(component);
+  });
+
+  it('keeps a preset deletion tied to the confirmed entry across storage events', async () => {
+    const first = createMouseProfile('기존', { pollingHz: 4000 });
+    const replacement = createMouseProfile('다른 탭', { pollingHz: 2000 });
+    localStorage.setItem(PROFILES_KEY, JSON.stringify([first]));
+    const component = mount(App, { target: document.body });
+    flushSync();
+    findButton('.ssu-topbar-right button', '프리셋').click();
+    flushSync();
+    findButton('dialog[open] button', '기존 프리셋 메뉴').click();
+    flushSync();
+    findButton('.ssu-preset-menu button', '삭제').click();
+    flushSync();
+    localStorage.setItem(PROFILES_KEY, JSON.stringify([replacement]));
+    window.dispatchEvent(new StorageEvent('storage', { key: PROFILES_KEY }));
+    flushSync();
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('기존');
+    findButton('[role="alertdialog"] button', '삭제').click();
+    await waitFor(() => document.querySelector('.ny-toast')?.textContent?.includes('프리셋 목록이 변경') ?? false);
+    expect(JSON.parse(localStorage.getItem(PROFILES_KEY)!)).toEqual([replacement]);
+    expect(document.querySelector('.ssu-preset-name')?.textContent).toBe('다른 탭');
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    flushSync();
+    expect(document.querySelector('.ssu-preset-name')).toBeNull();
+    await unmount(component);
+  });
+
   it('shows the unified dashboard when disconnected, disables settings, and keeps presets accessible', () => {
     const component = mount(App, { target: document.body });
     flushSync();
@@ -383,7 +431,7 @@ describe('App integration', () => {
     sheet.querySelector<HTMLFormElement>('.ssu-preset-save-form')!.dispatchEvent(
       new Event('submit', { bubbles: true, cancelable: true }),
     );
-    flushSync();
+    await waitFor(() => document.querySelector('.ssu-preset-save-form') === null);
     expect(sheet.textContent).toContain('아침 루틴');
     expect(sheet.textContent).toContain('4000 Hz');
     const stored = JSON.parse(window.localStorage.getItem('sunnysideup:profiles') ?? '[]') as Array<{ name: string }>;
