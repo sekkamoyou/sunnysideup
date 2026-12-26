@@ -16,6 +16,7 @@ import type {
   MouseSessionSnapshot,
   SessionSource,
 } from 'libyolk';
+import { version as libyolkVersion } from '../../../libyolk/package.json';
 import { bytesToHex, sha256Hex } from './format.js';
 import type { FrameShapeId } from 'libyolk';
 import { t } from './i18n.js';
@@ -32,7 +33,7 @@ export interface DiagnosticsBundleFirmware {
 
 export interface DiagnosticsBundle {
   readonly schemaVersion: 1;
-  readonly library: 'libyolk@0.1.0';
+  readonly library: `libyolk@${string}`;
   readonly source: SessionSource;
   readonly exportedAt: string;
   readonly device: DeviceDefinition | null;
@@ -80,7 +81,7 @@ export async function buildDiagnosticsBundle(
   const now = options.now ?? (() => new Date());
   return {
     schemaVersion: 1,
-    library: 'libyolk@0.1.0',
+    library: `libyolk@${libyolkVersion}`,
     source: snapshot.source,
     exportedAt: now().toISOString(),
     device: snapshot.device,

@@ -3,6 +3,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { setLocale } from './i18n.js';
 import { MouseSession, OP1_8K_V2_FW0111_FIXTURE, OP1_8K_V2_FW0111_SHA256 } from 'libyolk';
 import { createMockOp1Transport } from 'libyolk/mock';
+import { version as libyolkVersion } from '../../../libyolk/package.json';
 import { buildDiagnosticsBundle } from './diagnostics-export.js';
 import { parseSnapshotText } from './snapshot-import.js';
 
@@ -106,6 +107,7 @@ describe('buildDiagnosticsBundle', () => {
     const parsed = parseSnapshotText(JSON.stringify(bundle));
     expect(parsed.format).toBe('libyolk-bundle-json');
     expect(parsed.candidates).toHaveLength(1);
+    expect(parsed.candidates[0]?.notes).toContain(`libyolk@${libyolkVersion}`);
     expect(parsed.candidates[0]?.bytes).toEqual(OP1_8K_V2_FW0111_FIXTURE.configWebHid);
     expect(parsed.candidates[0]?.decoded.pollingHz).toBe(8000);
 
