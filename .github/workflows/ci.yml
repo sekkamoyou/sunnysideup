@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
           path: libyolk
           repository: sekkamoyou/libyolk
-          ref: c8f7e215fea8298ce162aa450da6c4934e8bebdd
+          ref: 2007faf30e80f51cc9705db8d8854048475b45d6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'

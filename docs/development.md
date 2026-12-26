@@ -15,7 +15,7 @@ workspace/
 ```sh
 git clone https://github.com/sekkamoyou/libyolk.git
 git clone https://github.com/sekkamoyou/sunnysideup.git
-git -C libyolk checkout --detach 20ca13710e7cc9c9153dda578016077ab2db0cab
+git -C libyolk checkout --detach 2007faf30e80f51cc9705db8d8854048475b45d6
 npm ci --prefix libyolk
 npm run build --prefix libyolk
 cd sunnysideup

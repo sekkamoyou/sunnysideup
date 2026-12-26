@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
 ### Security
 
 - Preset imports and backup verification reject files larger than 16 MiB before reading them.
@@ -12,6 +14,7 @@
 
 - Preset saves, imports and deletions use the latest stored list and preserve unreadable entries. On browsers with Web Locks, concurrent changes from different tabs are serialized.
 - A pending deletion is cancelled if the selected preset changes before confirmation.
+- Diagnostic bundles now report the version of libyolk used to build the app.
 
 ### Performance
 
