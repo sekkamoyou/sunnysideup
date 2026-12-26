@@ -1210,9 +1210,14 @@ export function t(key: MessageKey, vars?: MessageVars): string {
   });
 }
 
+const numberFormats: Partial<Record<Locale, Intl.NumberFormat>> = {};
+
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   try {
-    return new Intl.NumberFormat(localeTag(), { useGrouping: false, ...options }).format(value);
+    const formatter = options
+      ? new Intl.NumberFormat(localeTag(), { useGrouping: false, ...options })
+      : (numberFormats[getLocale()] ??= new Intl.NumberFormat(localeTag(), { useGrouping: false }));
+    return formatter.format(value);
   } catch {
     return String(value);
   }

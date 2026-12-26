@@ -439,6 +439,49 @@ describe('Writable WebHID device integration', () => {
     unmount(component);
   }, 15000);
 
+  it('renders only visible diagnostic tables and keeps live input and the journal current', async () => {
+    setLocale('en');
+    const component = await connectReal('Connect device');
+    const transport = hoisted.transports[0]!;
+    const openDiagnostics = () => {
+      document.getElementById('device-menu-trigger')!.click();
+      flushSync();
+      findButton('#device-menu button', 'Diagnostics').click();
+      flushSync();
+    };
+    const packets = '#diag-panel-diagnostics';
+    const fields = '#diag-panel-fields';
+    radioByLabel('4000 Hz').click();
+    transport.emitObserved03_50();
+    transport.emitInputReport(0x03, [0x02, 1]);
+    flushSync();
+    expect(document.querySelector('.ssu-readback__value')?.textContent).toContain('800 CPI');
+    expect(document.querySelector('.ssu-header-apply-btn')).not.toBeNull();
+    expect(document.querySelector(`${packets} pre, ${fields} table`)).toBeNull();
+    openDiagnostics();
+    expect(document.querySelector(`${packets} pre, ${fields} table`)).toBeNull();
+    document.getElementById('diag-tab-diagnostics')!.click();
+    flushSync();
+    expect(document.querySelectorAll(`${packets} tbody tr`)).toHaveLength(2);
+    expect(document.querySelector(`${packets} pre`)?.textContent).toContain('0000');
+    document.getElementById('diag-tab-fields')!.click();
+    flushSync();
+    expect(document.querySelector(`${packets} pre`)).toBeNull();
+    expect(document.querySelector(`${fields} table`)).not.toBeNull();
+    findButton('dialog[open] button', 'Close diagnostics').click();
+    flushSync();
+    expect(document.querySelector(`${fields} table`)).toBeNull();
+    transport.emitInputReport(0x03, [0x06, 4]);
+    flushSync();
+    expect(document.querySelector('.ssu-readback__value')?.textContent).toContain('2000 Hz');
+    openDiagnostics();
+    document.getElementById('diag-tab-diagnostics')!.click();
+    flushSync();
+    expect(document.querySelectorAll(`${packets} tbody tr`)).toHaveLength(3);
+    expect(document.querySelector(`${packets} tbody tr:last-child`)?.textContent).toContain('03 06 04');
+    await unmount(component);
+  });
+
   it('shows English apply copy, hides read-only claims, and localizes diagnostics', async () => {
     setLocale('en');
     const component = await connectReal('Connect device');

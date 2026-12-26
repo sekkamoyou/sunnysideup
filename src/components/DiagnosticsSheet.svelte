@@ -156,7 +156,7 @@
       tabindex="0"
       hidden={activeTab !== 'diff'}
     >
-      <SnapshotDiffTab {snapshots} {snapshotStore} {mirror} />
+      <SnapshotDiffTab {snapshots} {snapshotStore} mirror={snapshot?.mirror ?? null} />
     </div>
     <div
       class="ny-tabpanel"
@@ -166,7 +166,16 @@
       tabindex="0"
       hidden={activeTab !== 'diagnostics'}
     >
-      <DiagnosticsTab {snapshot} {phase} {busy} {onRefresh} {onDisconnect} />
+      {#if open && activeTab === 'diagnostics'}
+        <DiagnosticsTab
+          {snapshot}
+          canonicalFrame={mirror?.canonicalFrame ?? null}
+          {phase}
+          {busy}
+          {onRefresh}
+          {onDisconnect}
+        />
+      {/if}
     </div>
     <div
       class="ny-tabpanel"
@@ -176,7 +185,9 @@
       tabindex="0"
       hidden={activeTab !== 'fields'}
     >
-      <FieldMapTab {decoded} {mirror} />
+      {#if open && activeTab === 'fields'}
+        <FieldMapTab {decoded} {mirror} />
+      {/if}
     </div>
   </div>
 </dialog>

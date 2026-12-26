@@ -102,8 +102,8 @@
 
   // Readback and LED reflect the actual device state, preferring valid live
   // events only while the read mirror is marked stale.
-  const deviceStage = $derived.by(() => {
-    if (!base) return null;
+  const deviceIndex = $derived.by(() => {
+    if (!base) return 0;
     const maxIndex = Math.min(4, base.cpiStages.length) - 1;
     const liveIndex =
       stale &&
@@ -114,44 +114,31 @@
       liveState.activeStageIndex <= maxIndex
         ? liveState.activeStageIndex
         : null;
-    let index: number;
-    if (liveIndex !== null) {
-      index = liveIndex;
-    } else {
-      const count = Math.max(1, Math.min(4, base.cpiStageCount));
-      index = Math.min(Math.max(0, base.activeStageIndex), count - 1);
-    }
-    const pollingHz =
-      stale &&
-      liveState &&
-      typeof liveState.pollingHz === 'number' &&
-      Number.isFinite(liveState.pollingHz) &&
-      liveState.pollingHz > 0
-        ? liveState.pollingHz
-        : base.pollingHz;
-    return { index, stage: base.cpiStages[index] ?? null, pollingHz };
+    if (liveIndex !== null) return liveIndex;
+    const count = Math.max(1, Math.min(4, base.cpiStageCount));
+    return Math.min(Math.max(0, base.activeStageIndex), count - 1);
   });
 
-  const readback = $derived.by(() => {
-    if (!deviceStage?.stage) return null;
-    const { index, stage, pollingHz } = deviceStage;
-    const value = stage.xySplit
+  const pollingHz = $derived(
+    stale &&
+    typeof liveState?.pollingHz === 'number' &&
+    Number.isFinite(liveState.pollingHz) &&
+    liveState.pollingHz > 0
+      ? liveState.pollingHz
+      : base?.pollingHz,
+  );
+  const cpiLabel = $derived.by(() => {
+    const stage = base?.cpiStages[deviceIndex];
+    if (!stage) return null;
+    return stage.xySplit
       ? `${formatNumber(stage.x)} × ${formatNumber(stage.y)}`
       : formatNumber(stage.x);
-    return {
-      slot: index + 1,
-      text: t('stage.readback', { value, hz: formatNumber(pollingHz) }),
-    };
   });
 
-  const deviceLedColor = $derived(
-    deviceStage ? (MOUSE_LED_COLORS[deviceStage.index] ?? MOUSE_LED_COLORS[0]) : MOUSE_LED_COLORS[0],
-  );
-  const readbackColor = $derived(deviceLedColor);
+  const deviceLedColor = $derived(MOUSE_LED_COLORS[deviceIndex] ?? MOUSE_LED_COLORS[0]);
 
   const showCallouts = $derived(connected && activeTab === 'buttons' && draft !== null && base !== null);
   const showLeftHanded = $derived(connected && activeTab === 'buttons');
-  const showReadback = $derived(connected && readback !== null);
   const showSensorStage = $derived(connected && activeTab === 'sensor');
 </script>
 
@@ -259,11 +246,11 @@
       </div>
     {:else}
       <div class="ssu-stage__footer ssu-stage__footer--status">
-        {#if showReadback && readback}
+        {#if cpiLabel !== null && pollingHz !== undefined}
           <p class="ssu-readback">
-            <span class="ssu-readback__dot" style={`background:${readbackColor}`} aria-hidden="true"></span>
-            <span class="ny-visually-hidden">{t('stage.currentSlot', { n: readback.slot })}</span>
-            <span class="ssu-readback__value">{readback.text}</span>
+            <span class="ssu-readback__dot" style={`background:${deviceLedColor}`} aria-hidden="true"></span>
+            <span class="ny-visually-hidden">{t('stage.currentSlot', { n: deviceIndex + 1 })}</span>
+            <span class="ssu-readback__value">{t('stage.readback', { value: cpiLabel, hz: formatNumber(pollingHz) })}</span>
           </p>
         {/if}
         {#if showLeftHanded}

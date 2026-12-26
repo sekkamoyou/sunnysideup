@@ -6,6 +6,7 @@ import { MockTransport, createMockOp1Transport, type MockTransportOptions } from
 import { WebHidTransport, type WebHidDeviceLike } from 'libyolk/webhid';
 import {
   SunnySessionStore,
+  isLiveInputUpdate,
   type SunnyAdapters,
   type SunnyRealDeviceHandle,
   type SunnyStoreState,
@@ -179,6 +180,33 @@ describe('SunnySessionStore — virtual mode without WebHID', () => {
 
     expect(states.some((state) => state.phase === 'connecting')).toBe(true);
     unsubscribe();
+  });
+});
+
+describe('isLiveInputUpdate', () => {
+  it('never filters configuration, write safety or lifecycle changes as live input', async () => {
+    const harness = createHarness();
+    const store = createStore(harness);
+    await store.startVirtual();
+    const before = store.getState();
+    harness.mockTransports[0]!.emitObserved03_50();
+    const next = store.getState();
+    const session = next.session!;
+    expect(isLiveInputUpdate(before, next)).toBe(true);
+    expect(isLiveInputUpdate(next, next)).toBe(false);
+    expect(isLiveInputUpdate(before, { ...next, phase: 'connecting' })).toBe(false);
+    for (const patch of [
+      { commitPending: true },
+      { commitUnknown: true },
+      { writeScope: 'read-only' },
+      { poisoned: true },
+      { generation: session.generation + 1 },
+    ] as const) {
+      expect(isLiveInputUpdate(before, { ...next, session: { ...session, ...patch } })).toBe(false);
+    }
+    session.mirror!.canonicalFrame[1039] = 0x42;
+    expect(isLiveInputUpdate(before, next)).toBe(false);
+    await store.destroy();
   });
 });
 

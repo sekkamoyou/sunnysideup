@@ -15,7 +15,7 @@
     type RawBackupV1,
   } from 'libyolk';
   import { browserAdapters } from './lib/adapters.js';
-  import { SunnySessionStore, type SunnyStoreState } from './lib/session-store.js';
+  import { SunnySessionStore, isLiveInputUpdate, type SunnyStoreState } from './lib/session-store.js';
   import { SnapshotStore, type SnapshotStoreState } from './lib/snapshot-store.js';
   import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme.js';
   import { readPendingCommit, type PendingCommitView } from './lib/pending-commit.js';
@@ -96,13 +96,16 @@
   });
   const snapshotStore = new SnapshotStore();
 
-  let viewState = $state<SunnyStoreState>(sessionStore.getState());
-  let snapshots = $state<SnapshotStoreState>(snapshotStore.getState());
+  // Both stores publish complete snapshots. Avoid proxying every packet and decoded field.
+  // Only live readback and diagnostics need a new snapshot for each input report.
+  let latest = $state.raw<SunnyStoreState>(sessionStore.getState());
+  let viewState = $state.raw<SunnyStoreState>(sessionStore.getState());
+  let snapshots = $state.raw<SnapshotStoreState>(snapshotStore.getState());
   let theme = $state<ThemeMode>(loadTheme());
   let solid = $state<boolean>(loadSolidPreference());
   let pendingView = $state<PendingCommitView | null>(null);
-  let profiles = $state<MouseProfileV1[]>([]);
-  let backups = $state<RawBackupV1[]>([]);
+  let profiles = $state.raw<MouseProfileV1[]>([]);
+  let backups = $state.raw<RawBackupV1[]>([]);
   let initialBackupSecured = $state(false);
   let initialBackup: RawBackupV1 | null = null;
   let initialBackupSha256: string | null = null;
@@ -113,7 +116,7 @@
   let sessionGeneration = 0;
   let backupVerifyGeneration = 0;
   let storageError = $state<string | null>(null);
-  let draft = $state<DriverDraft | null>(null);
+  let draft = $state.raw<DriverDraft | null>(null);
   let activeTab = $state<SectionTab>('performance');
   let selectedStage = $state(0);
   let selectedSlot = $state(0);
@@ -143,7 +146,7 @@
   let pendingDeleteIndex = $state<number | null>(null);
   let refreshConfirmOpen = $state(false);
   let revertConfirmOpen = $state(false);
-  let readOnlyBaseline = $state<DecodedConfig | null>(null);
+  let readOnlyBaseline = $state.raw<DecodedConfig | null>(null);
   let disconnectNotice = $state<string | null>(null);
   let suppressDisconnectNotice = false;
   let wasConnected = false;
@@ -224,7 +227,9 @@
       !initialBackupBlocked,
   );
   const deviceDiffers = $derived(
-    draft && decoded ? buildPatchFromDraft(decoded, draft).changes.length > 0 : false,
+    diffBase === decoded
+      ? dirty
+      : draft && decoded ? buildPatchFromDraft(decoded, draft).changes.length > 0 : false,
   );
 
   function currentSessionKey(): string {
@@ -483,7 +488,6 @@
     applyDocumentLocale();
     theme = loadTheme();
     solid = loadSolidPreference();
-    pendingView = readPendingCommit();
     const backupRead = readRawBackupList();
     backups = [...backupRead.items];
     if (backupRead.error) storageError = backupRead.error;
@@ -495,6 +499,9 @@
     let lastSubscribedReady = false;
     const unsubscribeSession = sessionStore.subscribe((next) => {
       const active = sessionStore.activeSession;
+      const previous = latest;
+      latest = next;
+      if (active === lastSubscribedSession && isLiveInputUpdate(previous, next)) return;
       const ready =
         active !== null &&
         next.session !== null &&
@@ -508,7 +515,7 @@
         bumpSessionLifecycle();
       }
       viewState = next;
-      pendingView = readPendingCommit();
+      if (!ready) pendingView = readPendingCommit();
     });
     const unsubscribeSnapshots = snapshotStore.subscribe((next) => {
       snapshots = next;
@@ -1389,8 +1396,8 @@
           phase={viewState.phase}
           webHidSupported={viewState.webHidSupported}
           {busy}
-          stale={mirror.stale}
-          liveState={snapshot.liveState}
+          stale={latest.session?.mirror?.stale ?? false}
+          liveState={latest.session?.liveState ?? null}
           onConnectReal={connectReal}
           onSelectSlot={(slot) => (selectedSlot = slot)}
           onToggleLeftHanded={handleLeftHandedToggle}
@@ -1457,7 +1464,7 @@
             </div>
           {/if}
 
-          {#if mirror.stale}
+          {#if latest.session?.mirror?.stale}
             <div class="ny-alert ny-alert--warn">
               <div class="ny-stack ssu-stack-tight">
                 <strong>{t('app.staleTitle')}</strong>
@@ -1584,7 +1591,7 @@
 
   <DiagnosticsSheet
     open={diagnosticsOpen}
-    {snapshot}
+    snapshot={diagnosticsOpen ? latest.session : null}
     phase={viewState.phase}
     {busy}
     {snapshots}

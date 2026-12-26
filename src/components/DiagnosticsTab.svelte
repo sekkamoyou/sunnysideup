@@ -23,13 +23,15 @@
 
   interface Props {
     snapshot: MouseSessionSnapshot | null;
+    /** Stable across input reports. Export always reads the full live snapshot. */
+    canonicalFrame: Uint8Array | null;
     phase: SunnyStorePhase;
     busy: boolean;
     onRefresh: () => void;
     onDisconnect: () => void;
   }
 
-  let { snapshot, phase, busy, onRefresh, onDisconnect }: Props = $props();
+  let { snapshot, canonicalFrame, phase, busy, onRefresh, onDisconnect }: Props = $props();
 
   let sha = $state<string | null>(null);
   let copied = $state(false);
@@ -39,27 +41,23 @@
   let exportError = $state<string | null>(null);
 
   const mirror = $derived(snapshot?.mirror ?? null);
-  const hexLines = $derived.by((): string[] => {
-    const bytes = mirror?.canonicalFrame;
-    if (!bytes) return [];
+  const hexText = $derived.by(() => {
+    const bytes = canonicalFrame;
+    if (!bytes) return '';
     const lines: string[] = [];
     for (let offset = 0; offset < bytes.length; offset += 16) {
       const chunk = bytesToHex(bytes.subarray(offset, offset + 16));
       const address = offset.toString(16).toUpperCase().padStart(4, '0');
       lines.push(`${address}  ${chunk}`);
     }
-    return lines;
+    return lines.join('\n');
   });
-  const hexText = $derived(hexLines.join('\n'));
 
   $effect(() => {
-    const bytes = mirror?.canonicalFrame;
-    if (!bytes) {
-      sha = null;
-      return;
-    }
+    sha = null;
+    if (!canonicalFrame) return;
     let cancelled = false;
-    void sha256Hex(bytes).then((value) => {
+    void sha256Hex(canonicalFrame).then((value) => {
       if (!cancelled) sha = value;
     });
     return () => {
@@ -343,7 +341,7 @@
           <span class="ny-caption ssu-muted">{t('diagTab.canonicalCaption')}</span>
         </div>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable read-only region) -->
-        <pre class="ssu-hexbox" tabindex="0" aria-label={t('diagTab.canonicalDump')}>{hexLines.join('\n')}</pre>
+        <pre class="ssu-hexbox" tabindex="0" aria-label={t('diagTab.canonicalDump')}>{hexText}</pre>
       </section>
     {/if}
 
@@ -462,10 +460,11 @@
             </thead>
             <tbody>
               {#each snapshot.telemetry as record (record.seq)}
+                {@const receivedAt = record.receivedAt}
                 <tr>
                   <td class="ssu-num">{record.seq}</td>
-                  <td class="ssu-mono ssu-nowrap" title={formatDateTime(record.receivedAt)}>
-                    {formatTime(record.receivedAt)}
+                  <td class="ssu-mono ssu-nowrap" title={formatDateTime(receivedAt)}>
+                    {formatTime(receivedAt)}
                   </td>
                   <td>
                     {#if record.classification === 'unknown'}

@@ -79,6 +79,29 @@ export interface SunnyStoreState {
   readonly activeSource: SessionSource | null;
 }
 
+/** Input reports advance eventSeq independently of configuration reads and writes. */
+export function isLiveInputUpdate(previous: SunnyStoreState, next: SunnyStoreState): boolean {
+  const a = previous.session;
+  const b = next.session;
+  if (
+    previous.phase !== 'ready' || next.phase !== 'ready' ||
+    a?.status !== 'ready' || b?.status !== 'ready' ||
+    a.generation !== b.generation || b.eventSeq <= a.eventSeq ||
+    a.source !== b.source || a.poisoned || b.poisoned ||
+    a.commitPending !== b.commitPending || a.commitUnknown !== b.commitUnknown ||
+    a.writeScope !== b.writeScope || !a.mirror || !b.mirror
+  ) return false;
+
+  // A fresh load can replace the mirror during a transaction before its next notification.
+  const left = a.mirror.canonicalFrame;
+  const right = b.mirror.canonicalFrame;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
 export interface SunnySessionStoreOptions {
   readonly tuning?: SunnySessionTuning;
   /** Runs inside a real WebHID Store transaction after Fresh Load and before dispatch. */

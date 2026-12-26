@@ -16,7 +16,7 @@ import {
   type DecodedButtonAction,
   type EditableButtonAction,
 } from 'libyolk';
-import { formatNumber, getLocale, localeTag, t, type MessageKey } from './i18n.js';
+import { formatNumber, getLocale, localeTag, t, type Locale, type MessageKey } from './i18n.js';
 
 export function bytesToHex(bytes: ArrayLike<number>, separator = ' ', uppercase = true): string {
   const parts: string[] = [];
@@ -36,34 +36,39 @@ export function offsetLabel(offset: number): string {
   return `0x${offset.toString(16).toUpperCase().padStart(4, '0')}`;
 }
 
-export function formatTime(ms: number): string {
-  try {
-    return new Intl.DateTimeFormat(localeTag(), {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    }).format(new Date(ms));
-  } catch {
-    return new Date(ms).toISOString();
-  }
+function dateFormatter(options: Intl.DateTimeFormatOptions) {
+  const formats: Partial<Record<Locale, Intl.DateTimeFormat>> = {};
+  return (ms: number): string => {
+    try {
+      const formatter = formats[getLocale()] ??= new Intl.DateTimeFormat(localeTag(), options);
+      return formatter.format(ms);
+    } catch {
+      return new Date(ms).toISOString();
+    }
+  };
 }
 
-export function formatDateTime(ms: number): string {
-  try {
-    return new Intl.DateTimeFormat(localeTag(), {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    }).format(new Date(ms));
-  } catch {
-    return new Date(ms).toISOString();
-  }
-}
+const timeOptions = {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+} as const;
+export const formatTime = dateFormatter(timeOptions);
+export const formatDateTime = dateFormatter({
+  ...timeOptions,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const formatBackupDateEnglish = dateFormatter({
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
 
 /** Formats a backup timestamp as YYYY-MM-DD HH:mm in Korean, locale date in English. */
 export function formatBackupDate(ms: number): string {
@@ -73,18 +78,7 @@ export function formatBackupDate(ms: number): string {
     const pad = (value: number) => String(value).padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
   }
-  try {
-    return new Intl.DateTimeFormat('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(date);
-  } catch {
-    return date.toISOString();
-  }
+  return formatBackupDateEnglish(ms);
 }
 
 export function yesNoKorean(value: boolean): string {

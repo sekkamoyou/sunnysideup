@@ -67,6 +67,8 @@ describe('catalog and locale-aware formatting', () => {
     setLocale('ko');
     expect(formatNumber(1234567)).toBe('1234567');
     expect(formatNumber(1234.5)).toBe('1234.5');
+    expect(formatNumber(1234567, { useGrouping: true })).toBe('1,234,567');
+    expect(formatNumber(1234567)).toBe('1234567');
     expect(formatBackupDate(instant)).toBe('2024-01-02 12:34');
     expect(formatTime(instant)).toMatch(/^\d{2}:\d{2}:\d{2}$/);
     expect(formatDateTime(instant)).toContain('2024');
