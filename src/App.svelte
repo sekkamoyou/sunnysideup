@@ -17,6 +17,7 @@
   import { browserAdapters } from './lib/adapters.js';
   import { SunnySessionStore, isLiveInputUpdate, type SunnyStoreState } from './lib/session-store.js';
   import { SnapshotStore, type SnapshotStoreState } from './lib/snapshot-store.js';
+  import { MAX_SNAPSHOT_FILE_BYTES } from './lib/snapshot-import.js';
   import { applyTheme, loadTheme, saveTheme, type ThemeMode } from './lib/theme.js';
   import { readPendingCommit, type PendingCommitView } from './lib/pending-commit.js';
   import {
@@ -1269,6 +1270,10 @@
     const expectedSession = sessionStore.activeSession;
     const expectedSessionGen = sessionGeneration;
     const expectedVerifyGen = ++backupVerifyGeneration;
+    if (file.size > MAX_SNAPSHOT_FILE_BYTES) {
+      addToast('danger', t('preset.fileTooLarge'));
+      return;
+    }
     const expectedSource = source;
     const targetSha = initialBackupSha256;
     const stillCurrent = (): boolean =>

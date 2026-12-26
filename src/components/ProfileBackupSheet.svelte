@@ -6,6 +6,7 @@
   import { formatBackupDate, formatFirmwareVersion } from '../lib/format.js';
   import { MOUSE_LED_COLORS } from '../lib/design-vectors.js';
   import { formatNumber, t } from '../lib/i18n.js';
+  import { MAX_SNAPSHOT_FILE_BYTES } from '../lib/snapshot-import.js';
 
   interface Props {
     open: boolean;
@@ -145,6 +146,10 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    if (file.size > MAX_SNAPSHOT_FILE_BYTES) {
+      localError = t('preset.fileTooLarge');
+      return;
+    }
     try {
       const text = await file.text();
       const error = onImportProfile(text, file.name);

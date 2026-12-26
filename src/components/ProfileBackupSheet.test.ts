@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi, beforeEach } from 'vitest';
 import { setLocale } from '../lib/i18n.js';
+import { MAX_SNAPSHOT_FILE_BYTES } from '../lib/snapshot-import.js';
 import { flushSync, mount, unmount } from 'svelte';
 import type { MouseProfileV1, RawBackupV1 } from 'libyolk';
 import ProfileBackupSheet from './ProfileBackupSheet.svelte';
@@ -110,6 +111,21 @@ beforeEach(() => {
 });
 
 describe('ProfileBackupSheet (presets & backups)', () => {
+  it('rejects oversized preset files before reading them', async () => {
+    const { component, callbacks } = renderSheet();
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(['{}'], 'preset.json');
+    const read = vi.spyOn(file, 'text');
+    Object.defineProperty(file, 'size', { value: MAX_SNAPSHOT_FILE_BYTES + 1 });
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(read).not.toHaveBeenCalled();
+    expect(callbacks.onImportProfile).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('16 MiB');
+    await unmount(component);
+  });
+
   it('renders the presets sheet with trimmed copy and closes from the header button', () => {
     const { component, callbacks } = renderSheet();
     const dialog = document.querySelector('dialog')!;

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- Preset imports and backup verification reject files larger than 16 MiB before reading them.
+
 ### Performance
 
 - Live CPI and polling rate updates refresh the readout without recalculating unchanged settings.

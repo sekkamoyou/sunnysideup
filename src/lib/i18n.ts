@@ -663,6 +663,7 @@ const entries = {
   'preset.storageErrorTitle': ['저장소 읽기 오류', 'There was a problem reading storage'],
   'preset.saveErrorTitle': ['저장 실패', 'Could not save'],
   'preset.nameRequired': ['프리셋 이름을 입력하세요.', 'Enter a preset name.'],
+  'preset.fileTooLarge': ['16 MiB 이하의 파일을 선택하세요.', 'Choose a file no larger than 16 MiB.'],
   'preset.fileReadFailed': ['파일을 읽지 못했습니다: {message}', 'Could not read the file: {message}'],
   'preset.saveCurrent': ['현재 설정 저장', 'Save current settings'],
   'preset.nameLabel': ['프리셋 이름', 'Preset name'],

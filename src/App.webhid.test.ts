@@ -5,6 +5,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { RawBackupV1 } from 'libyolk';
 import type { MockTransport, MockTransportOptions } from 'libyolk/mock';
 import { setLocale } from './lib/i18n.js';
+import { MAX_SNAPSHOT_FILE_BYTES } from './lib/snapshot-import.js';
 
 const hoisted = vi.hoisted(() => ({
   transports: [] as MockTransport[],
@@ -713,6 +714,16 @@ describe('Writable WebHID device integration', () => {
         firmwareVersion: 'V1.11',
         source: 'webhid',
       });
+      const oversized = new File([JSON.stringify(validFile)], 'oversized.json');
+      const read = vi.spyOn(oversized, 'text');
+      Object.defineProperty(oversized, 'size', { value: MAX_SNAPSHOT_FILE_BYTES + 1 });
+      const input = document.querySelector<HTMLInputElement>('.ssu-workspace input[type="file"]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: [oversized] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(read).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain('16 MiB');
+      expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(true);
       await uploadBackupFile(JSON.stringify(validFile));
       await waitFor(() => document.querySelector('.ssu-workspace .ny-alert--warn') === null);
       expect(document.querySelector<HTMLButtonElement>('.ssu-header-apply-btn')?.disabled).toBe(false);
