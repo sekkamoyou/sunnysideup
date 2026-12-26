@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { setLocale } from './i18n.js';
-import { OP1_8K_V2_FW0111_FIXTURE, YolkError, type HidTransport, type YolkLockManager } from 'libyolk';
+import {
+  DEFAULT_CONFIG_DELAY_MS,
+  DEFAULT_FIRMWARE_DELAY_MS,
+  OP1_8K_V2_FW0111_FIXTURE,
+  YolkError,
+  type HidTransport,
+  type YolkLockManager,
+} from 'libyolk';
 import { MockTransport, createMockOp1Transport, type MockTransportOptions } from 'libyolk/mock';
 import { WebHidTransport, type WebHidDeviceLike } from 'libyolk/webhid';
 import {
@@ -145,6 +152,29 @@ beforeEach(() => {
 });
 
 describe('SunnySessionStore — virtual mode without WebHID', () => {
+  it('skips device delays only for virtual sessions and still verifies writes', async () => {
+    vi.useFakeTimers();
+    const harness = createHarness({ real: [createMockOp1Transport()] });
+    const store = new SunnySessionStore(harness.adapters);
+    const started = Date.now();
+    const virtual = store.startVirtual();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().phase).toBe('ready');
+    const snapshot = await virtual;
+    const applied = await store.applyConfig({ pollingHz: 4000 }, {
+      baseFrame: snapshot!.mirror!.canonicalFrame,
+    });
+    expect(applied.outcome).toBe('verified');
+    expect((await store.factoryReset()).outcome).toBe('verified');
+    expect(Date.now()).toBe(started);
+    const real = store.connectReal();
+    await vi.advanceTimersByTimeAsync(DEFAULT_FIRMWARE_DELAY_MS + DEFAULT_CONFIG_DELAY_MS - 1);
+    expect(store.getState().phase).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await real)?.status).toBe('ready');
+    await store.destroy();
+  });
+
   it('starts the virtual mock session when WebHID is unsupported', async () => {
     const harness = createHarness({ supported: false });
     const store = createStore(harness);

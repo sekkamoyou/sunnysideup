@@ -184,6 +184,12 @@ export class SunnySessionStore {
         transport,
         source: 'mock',
         writeScope: 'factory-reset',
+        // The fixture responds synchronously. Keep explicit timing overrides for tests.
+        firmwareDelayMs: 0,
+        configDelayMs: 0,
+        busyRetryDelayMs: 0,
+        storeSettleDelayMs: 0,
+        resetSettleDelayMs: 0,
         ...this.#tuning,
         onPendingCommitChange: (record, source) => this.#handlePendingCommitChange(record, source),
       };
