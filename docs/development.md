@@ -50,6 +50,10 @@ npm run preview
 
 The development server reads the `libyolk` source directly. The production build compiles `../libyolk` first, then uses the package’s public entry points. The static site is generated in `sunnysideup/dist/`.
 
+## Performance checks
+
+Run `npm run bench` to replay input with a full 64-entry journal in jsdom. Each sample delivers one report and flushes Svelte synchronously. Compare the same row across revisions with the same Node.js version. The virtual session benchmark includes connection, a verified settings change and disconnection. The benchmarks exclude browser layout, painting and USB latency.
+
 ## Hardware test
 
 Connect an OP1 8K v2 running firmware V1.11 in a browser that supports WebHID and Web Locks.

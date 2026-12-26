@@ -4,7 +4,7 @@
 
 <h1 align="center">SunnySideUp</h1>
 
-[English](README.md) · **한국어**
+[English](README.md) · **한국어** · [변경 이력(영문)](CHANGELOG.md)
 
 Endgame Gear 마우스용 비공식 오픈소스 웹 드라이버입니다.
 

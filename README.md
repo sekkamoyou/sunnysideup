@@ -4,7 +4,7 @@
 
 <h1 align="center">SunnySideUp</h1>
 
-**English** · [한국어](README.ko.md)
+**English** · [한국어](README.ko.md) · [Changelog](CHANGELOG.md)
 
 An unofficial open-source web driver for Endgame Gear mice.
 
